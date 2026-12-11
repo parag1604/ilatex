@@ -184,7 +184,7 @@ model names you want in `models`. Results vary with each model's tool-calling qu
 | `claudePath` | the SDK's own | Path to a `claude` executable to use instead |
 | `claude` | `true` | `false` to hide Claude models |
 | `endpoints` | `[]` | Other model servers ([above](#local-models-and-other-servers)) |
-| `links` | `[]` | Extra links for the app menu: `[{ "label": "...", "url": "https://..." }]` |
+| `links` | `[]` | Extra links for the app menu: `[{ "label": "...", "url": "https://..." }]`; `{host}` in a URL becomes the host the page was opened on |
 
 ### On your network, with HTTPS
 

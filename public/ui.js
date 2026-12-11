@@ -43,7 +43,8 @@ function toggleMenu(btn) {
   const item = (label, fn) => h("button", { type: "button", class: "am-item", onclick: () => { menu.remove(); fn(); } }, label);
   const menu = h("div", { class: "app-menu", role: "menu" },
     item("Projects", () => { location.hash = "#/latex"; }),
-    ...(state.app.links || []).map((l) => h("a", { class: "am-item", href: l.url, target: "_blank", rel: "noopener", text: l.label })),
+    // "{host}" in a link is this page's host name, so a link to another app on the same machine works from any address.
+    ...(state.app.links || []).map((l) => h("a", { class: "am-item", href: l.url.replace("{host}", location.hostname), target: "_blank", rel: "noopener", text: l.label })),
     item("Log out", async () => { await api("/api/logout", { method: "POST" }).catch(() => {}); onLoggedOut(); }));
   const r = btn.getBoundingClientRect();
   menu.style.left = `${Math.max(8, r.left)}px`;
