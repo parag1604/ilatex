@@ -1,6 +1,6 @@
 // iLaTeX — a self-hosted LaTeX editor with an AI assistant. Files stay on this computer, TeX runs
 // here (latexmk, no shell escape), and the assistant edits the project as reviewable proposals.
-import https from "node:https";
+import http2 from "node:http2";
 import http from "node:http";
 import net from "node:net";
 import fs from "node:fs";
@@ -126,13 +126,18 @@ async function readJson(req, limit = 256 * 1024) {
 function csrfOk(req) {
   if (req.headers["x-ilx"] !== "1") return false;
   const origin = req.headers.origin;
-  try { return !origin || new URL(origin).host === req.headers.host; } catch { return false; }
+  // HTTP/2 names the host in ":authority" rather than a Host header.
+  try { return !origin || new URL(origin).host === (req.headers.host || req.headers[":authority"]); } catch { return false; }
 }
 function sse(res) {
-  res.writeHead(200, { ...SEC_HEADERS, "Content-Type": "text/event-stream", Connection: "keep-alive" });
-  res.write(": hi\n\n");
-  const ping = setInterval(() => res.write(": ping\n\n"), 20_000);
-  return { write: (obj) => res.write(`data: ${JSON.stringify(obj)}\n\n`), onClose: (fn) => res.on("close", () => { clearInterval(ping); fn(); }) };
+  // No Connection header: HTTP/2 forbids it, and HTTP/1.1 keeps the connection open anyway.
+  res.writeHead(200, { ...SEC_HEADERS, "Content-Type": "text/event-stream" });
+  let open = true;
+  const put = (s) => { if (open && !res.destroyed && !res.writableEnded) res.write(s); };
+  put(": hi\n\n");
+  const ping = setInterval(() => put(": ping\n\n"), 20_000);
+  res.on("close", () => { open = false; clearInterval(ping); });
+  return { write: (obj) => put(`data: ${JSON.stringify(obj)}\n\n`), onClose: (fn) => res.on("close", fn) };
 }
 
 // ---------- routes ----------
@@ -264,6 +269,8 @@ async function handle(req, res) {
 }
 
 const app = (req, res) => {
+  // A browser that goes away mid-response must not take the server down.
+  req.on("error", () => {}); res.on("error", () => {});
   handle(req, res).catch((err) => {
     if (!err.status || err.status >= 500) log(`error ${req.method} ${req.url}: ${err.stack || err}`);
     if (!res.headersSent) send(res, err.status || 500, { error: err.message || "Server error" });
@@ -277,7 +284,11 @@ const app = (req, res) => {
 const tlsFile = (f) => path.resolve(DATA, f);
 let listener;
 if (cfg.tls?.key && cfg.tls?.cert) {
-  const server = https.createServer({ key: fs.readFileSync(tlsFile(cfg.tls.key)), cert: fs.readFileSync(tlsFile(cfg.tls.cert)) }, app);
+  // HTTP/2, so a browser can keep the live streams of any number of tabs open. Over HTTP/1.1 it
+  // allows 6 connections per site, each tab holds 2 streams, and with 3 tabs open every other
+  // request (saving, compiling, typing to the assistant) would wait forever. HTTP/1.1 clients still work.
+  const server = http2.createSecureServer({ key: fs.readFileSync(tlsFile(cfg.tls.key)), cert: fs.readFileSync(tlsFile(cfg.tls.cert)), allowHTTP1: true }, app);
+  server.on("sessionError", (err) => log(`http2 session error: ${err.code || err.message}`));
   const LOOPBACK_HOST = /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i;
   const redirect = http.createServer((req, res) => {
     const host = String(req.headers.host || `localhost:${cfg.port}`).replace(/[^\w.:[\]-]/g, "");
