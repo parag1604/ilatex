@@ -56,6 +56,17 @@ const lapi = (pid, p, opts) => C.api(`/api/latex/${pid}${p ? "/" + p : ""}`, opt
 const fileIcon = (p) => /\.tex$/i.test(p) ? "tex" : /\.bib$/i.test(p) ? "bib" : /\.(png|jpe?g|gif|webp|svg|pdf|eps)$/i.test(p) ? "image" : "file";
 const baseName = (p) => p.split("/").pop();
 const ago = (ms) => { if (!ms) return ""; const s = (Date.now() - ms) / 1000; return s < 60 ? "just now" : s < 3600 ? `${Math.floor(s / 60)} min ago` : s < 86400 ? `${Math.floor(s / 3600)} h ago` : new Date(ms).toLocaleDateString(); };
+// Editor font choices. Each falls back to the default monospace if it isn't installed.
+const ED_FONTS = [["", "Default monospace"], ["'JetBrains Mono', var(--mono)", "JetBrains Mono"], ["'Fira Code', 'FiraCode Nerd Font', var(--mono)", "Fira Code"],
+  ["'Source Code Pro', var(--mono)", "Source Code Pro"], ["'DejaVu Sans Mono', var(--mono)", "DejaVu Sans Mono"], ["var(--font)", "Sans-serif"], ["Charter, Georgia, 'Times New Roman', serif", "Serif"]];
+const ED_SIZE = 13, ED_MIN = 10, ED_MAX = 22;
+const edFont = () => { const v = localStorage.getItem("ilx-ed-font") || ""; return ED_FONTS.some(([f]) => f === v) ? v : ""; };
+const edSize = () => { const n = Number(localStorage.getItem("ilx-ed-size")); return n >= ED_MIN && n <= ED_MAX ? n : ED_SIZE; };
+function applyEdFont() {
+  const st = document.documentElement.style, f = edFont();
+  st.setProperty("--lx-ed-size", edSize() + "px");
+  f ? st.setProperty("--lx-ed-font", f) : st.removeProperty("--lx-ed-font");
+}
 const tbtn = (name, label, props = {}) => h("button", { type: "button", class: "lx-ib", title: label, "aria-label": label, ...props }, ic(name, props.size || 16));
 
 // What Claude just changed: the changed words get a soft highlight, their lines a thin bar.
@@ -449,6 +460,7 @@ class Workspace {
     this.askFloat = h("button", { type: "button", class: "lx-askfloat", hidden: true, onmousedown: (e) => e.preventDefault(), onclick: () => this.focusAsk() }, ic("sparkle", 14), h("span", { text: "Ask AI" }), h("kbd", { text: navigator.platform.includes("Mac") ? "⌘K" : "Ctrl K" }));
     const editor = h("section", { class: "lx-editor" },
       h("div", { class: "lx-pane-h lx-ed-h" }, this.crumb, h("span", { class: "lx-grow" }), this.wordsEl, this.saveState,
+        (this.fontBtn = h("button", { type: "button", class: "lx-ib lx-aa", title: "Editor font and size", "aria-label": "Editor font and size", "aria-haspopup": "menu", onclick: (e) => { e.stopPropagation(); this.fontMenu(); } }, "Aa")),
         tbtn("keys", "Keyboard shortcuts", { onclick: () => shortcutsDialog() }),
         tbtn("sync", "Show this line in the PDF (Ctrl+Alt+→)", { onclick: () => this.syncToPdf() }),
         h("div", { class: "lx-compile-grp" }, this.compileBtn,
@@ -539,6 +551,31 @@ class Workspace {
     this.applyView();
   }
   // On a phone, going from the PDF to the source (or back) switches the pane shown.
+  // Editor font and size: kept in this browser and shared by every project.
+  fontMenu() {
+    const old = document.querySelector(".lx-fontpop");
+    if (old) { old.remove(); return; }
+    const fontSel = h("select", { class: "lx-sel", onchange: () => { localStorage.setItem("ilx-ed-font", fontSel.value); applyEdFont(); this.cm.requestMeasure(); } },
+      ED_FONTS.map(([v, l]) => h("option", { value: v, text: l })));
+    fontSel.value = edFont();
+    const sizeEl = h("span", { class: "lx-fs-val" });
+    const showSize = () => { const n = edSize(); sizeEl.textContent = n + " px"; minus.disabled = n <= ED_MIN; plus.disabled = n >= ED_MAX; };
+    const step = (d) => { localStorage.setItem("ilx-ed-size", Math.min(ED_MAX, Math.max(ED_MIN, edSize() + d))); applyEdFont(); showSize(); this.cm.requestMeasure(); };
+    const minus = h("button", { type: "button", class: "lx-ib", title: "Smaller", "aria-label": "Smaller", onclick: () => step(-1) }, "−");
+    const plus = h("button", { type: "button", class: "lx-ib", title: "Larger", "aria-label": "Larger", onclick: () => step(1) }, "+");
+    const reset = h("button", { type: "button", class: "lx-fs-reset", text: "Reset", onclick: () => { localStorage.removeItem("ilx-ed-font"); localStorage.removeItem("ilx-ed-size"); applyEdFont(); fontSel.value = ""; showSize(); this.cm.requestMeasure(); } });
+    const pop = h("div", { class: "app-menu lx-fontpop", role: "dialog", "aria-label": "Editor font and size" },
+      h("label", { class: "lx-fs-row" }, h("span", { text: "Font" }), fontSel),
+      h("div", { class: "lx-fs-row" }, h("span", { text: "Size" }), h("div", { class: "lx-fs-step" }, minus, sizeEl, plus)),
+      h("div", { class: "lx-fs-foot" }, h("span", { class: "hint", text: "Uses fonts installed on this device." }), reset));
+    showSize();
+    const r = this.fontBtn.getBoundingClientRect();
+    document.body.append(pop);
+    pop.style.top = `${r.bottom + 6}px`;
+    pop.style.left = `${Math.max(8, Math.min(r.right - pop.offsetWidth, innerWidth - pop.offsetWidth - 8))}px`;
+    setTimeout(() => document.addEventListener("click", function off(e) { if (!pop.contains(e.target)) { pop.remove(); document.removeEventListener("click", off); } }), 0);
+  }
+
   showPane(v) { if (this.shown !== v && this.shown !== "split") { this.single = v; if (this.view !== "split") this.view = v, localStorage.setItem("ilx-view", v); this.applyView(); } }
   dragEdge(el, k, toW, min, max) {
     el.addEventListener("pointerdown", (e) => {
@@ -591,6 +628,7 @@ class Workspace {
       EditorView.updateListener.of((u) => this.onUpdate(u)),
       EditorView.theme({}, { dark: matchMedia("(prefers-color-scheme: dark)").matches }),
     ];
+    applyEdFont();
     this.cm = new EditorView({ parent: this.cmHost, state: EditorState.create({ doc: "", extensions: this.extensions }) });
     this.cm.scrollDOM.addEventListener("scroll", () => { this.placeAskFloat(); this.drawRevPills(); }, { passive: true });
     this.cm.contentDOM.addEventListener("focus", () => { if (!this.chatRunning && !this.threadBox.hidden) this.showThread(false); }); // back to writing: fold the conversation away
