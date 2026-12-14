@@ -115,9 +115,12 @@ export async function loadUsage(soon) {
   try { state.usage = (await api("/api/usage")).usage; } catch { return; }
   for (const el of document.querySelectorAll(".usage-ring")) el.update?.();
 }
+// Reset times come a little off the mark (03:59:59.6, or 04:00:00.4), so they're rounded to the
+// nearest 10 minutes: both read 04:00.
+const resetDate = (t) => new Date(Math.round(new Date(t).getTime() / 600_000) * 600_000);
 const resetText = (t) => {
   if (!t) return "";
-  const d = new Date(t), time = d.toLocaleTimeString([], tOpts({ hour: "numeric", minute: "2-digit" }));
+  const d = resetDate(t), time = d.toLocaleTimeString([], tOpts({ hour: "numeric", minute: "2-digit" }));
   return d.toDateString() === new Date().toDateString() ? `Resets at ${time}` : `Resets ${d.toLocaleDateString([], { weekday: "short" })} ${time}`;
 };
 export function usageRing() {
