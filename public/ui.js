@@ -110,9 +110,9 @@ export function modelSelect(value = "default") {
 // ---------- Claude plan usage: a small ring (the 5-hour window); click for every window ----------
 const WINDOW_NAMES = { "5h": "5-hour limit", Week: "Weekly · all models" };
 let usageTimer;
-export async function loadUsage(soon) {
+export async function loadUsage(soon, fresh) {
   if (soon) { clearTimeout(usageTimer); usageTimer = setTimeout(() => loadUsage(), 3000); return; }
-  try { state.usage = (await api("/api/usage")).usage; } catch { return; }
+  try { state.usage = (await api(fresh ? "/api/usage?fresh=1" : "/api/usage")).usage; } catch { return; }
   for (const el of document.querySelectorAll(".usage-ring")) el.update?.();
 }
 // Reset times come a little off the mark (03:59:59.6, or 04:00:00.4), so they're rounded to the
@@ -137,26 +137,35 @@ export function usageRing() {
     btn.hidden = !w;
     if (!w) return;
     fg.setAttribute("stroke-dasharray", `${(C * Math.min(100, w.pct)) / 100} ${C}`);
-    btn.dataset.level = w.pct >= 90 ? "hot" : w.pct >= 70 ? "warm" : "";
+    btn.dataset.level = w.pct >= 90 ? "hot" : w.pct >= 75 ? "warm" : "";
     btn.title = `${WINDOW_NAMES[w.label] || w.label}: ${w.pct}% used`;
   };
   btn.update();
   return btn;
 }
+// Blue, then amber from 75% and red from 90%: the same levels and colours as the ring.
+function usagePopKids() {
+  const u = state.usage || {};
+  const plan = u.plan ? u.plan.charAt(0).toUpperCase() + u.plan.slice(1) : "";
+  return [
+    h("div", { class: "up-head" }, h("span", { text: `Claude usage limits${plan ? ` · ${plan}` : ""}` })),
+    ...(u.windows || []).map((w) => h("div", { class: `up-row${w.pct >= 90 ? " hot" : w.pct >= 75 ? " warm" : ""}` },
+      h("div", { class: "up-line" }, h("span", { class: "up-name", text: WINDOW_NAMES[w.label] || w.label }), h("span", { class: "up-reset", text: resetText(w.resetsAt) }), h("span", { class: "up-pct", text: `${w.pct}%` })),
+      h("div", { class: "up-bar" }, h("span", { style: `width:${Math.min(100, w.pct)}%` }))))];
+}
 function toggleUsagePop(btn) {
   const old = document.querySelector(".usage-pop");
   if (old) { old.remove(); return; }
-  const u = state.usage || {};
-  const plan = u.plan ? u.plan.charAt(0).toUpperCase() + u.plan.slice(1) : "";
-  const pop = h("div", { class: "usage-pop", role: "dialog", "aria-label": "Usage limits" },
-    h("div", { class: "up-head" }, h("span", { text: `Claude usage limits${plan ? ` · ${plan}` : ""}` })),
-    ...(u.windows || []).map((w) => h("div", { class: `up-row${w.pct >= 90 ? " hot" : w.pct >= 70 ? " warm" : ""}` },
-      h("div", { class: "up-line" }, h("span", { class: "up-name", text: WINDOW_NAMES[w.label] || w.label }), h("span", { class: "up-reset", text: resetText(w.resetsAt) }), h("span", { class: "up-pct", text: `${w.pct}%` })),
-      h("div", { class: "up-bar" }, h("span", { style: `width:${Math.min(100, w.pct)}%` })))));
-  const r = btn.getBoundingClientRect();
-  pop.style.bottom = `${window.innerHeight - r.top + 6}px`;
+  const pop = h("div", { class: "usage-pop", role: "dialog", "aria-label": "Usage limits" }, ...usagePopKids());
+  const place = () => {
+    const r = btn.getBoundingClientRect();
+    pop.style.bottom = `${window.innerHeight - r.top + 6}px`;
+    pop.style.left = `${Math.max(8, Math.min(window.innerWidth - pop.offsetWidth - 8, r.right + 4 - pop.offsetWidth))}px`;
+  };
   document.body.append(pop);
-  pop.style.left = `${Math.max(8, Math.min(window.innerWidth - pop.offsetWidth - 8, r.right + 4 - pop.offsetWidth))}px`;
+  place();
+  // Show what we have at once, then fetch fresh numbers and redraw in place.
+  loadUsage(false, true).then(() => { if (pop.isConnected) { pop.replaceChildren(...usagePopKids().filter(Boolean)); place(); } });
   const close = () => { pop.remove(); document.removeEventListener("click", off); window.removeEventListener("resize", close); };
   function off(e) { if (!pop.contains(e.target)) close(); }
   setTimeout(() => document.addEventListener("click", off), 0);

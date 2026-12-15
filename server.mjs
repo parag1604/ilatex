@@ -193,7 +193,7 @@ async function handle(req, res) {
     return send(res, 200, { hour12: osHour12(), links, claude: cfg.claude !== false });
   }
   if (p === "/api/models" && req.method === "GET") return send(res, 200, { models: await agent.models() });
-  if (p === "/api/usage" && req.method === "GET") return send(res, 200, { usage: await agent.usage() });
+  if (p === "/api/usage" && req.method === "GET") return send(res, 200, { usage: await agent.usage(url.searchParams.get("fresh") === "1" ? 10_000 : 60_000) }); // fresh: the popup was just opened
 
   if (p === "/api/latex" && req.method === "GET") return send(res, 200, latex.info());
   if (p === "/api/latex" && req.method === "POST") {
