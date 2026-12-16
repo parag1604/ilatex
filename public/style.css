@@ -349,7 +349,7 @@ a.am-item { color: inherit; text-decoration: none; }
 .lx-cm { flex: 1; min-width: 0; min-height: 0; }
 .lx-cm .cm-editor { height: 100%; font-size: var(--lx-ed-size, 13px); background: var(--surface); color: var(--text); }
 .lx-cm .cm-editor.cm-focused { outline: none; }
-.lx-cm .cm-scroller { font-family: var(--lx-ed-font, var(--mono)); line-height: 1.6; padding-bottom: calc(var(--lx-ask-h, 110px) + 40px); }
+.lx-cm .cm-scroller { font-family: var(--lx-ed-font, var(--mono)); line-height: 1.6; padding-bottom: 40px; }
 .lx-cm .cm-content { padding: 10px 0; caret-color: var(--accent); }
 .lx-cm .cm-line { padding: 0 16px 0 10px; }
 .lx-cm .cm-gutters { background: var(--surface); border-right: 0; color: var(--muted); opacity: .75; }
@@ -385,7 +385,7 @@ a.am-item { color: inherit; text-decoration: none; }
 
 .lx-page { font-size: 12.5px; color: var(--text-2); font-variant-numeric: tabular-nums; min-width: 54px; }
 .lx-pdf-body { position: relative; flex: 1; min-height: 0; }
-.lx-pdf-scroll { position: absolute; inset: 0; overflow: auto; padding: 16px 16px calc(var(--lx-ask-h, 110px) + 40px); display: flex; flex-direction: column; align-items: center; gap: 14px; }
+.lx-pdf-scroll { position: absolute; inset: 0; overflow: auto; padding: 16px; display: flex; flex-direction: column; align-items: center; gap: 14px; }
 .lx-pg { position: relative; flex: none; background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.12), 0 4px 16px rgba(0,0,0,.08); }
 .lx-pg canvas { display: block; }
 .lx-syncmark { position: absolute; border-radius: 3px; background: color-mix(in srgb, var(--accent) 22%, transparent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 55%, transparent); animation: lx-fade 1.8s ease-out forwards; pointer-events: none; }
@@ -589,7 +589,7 @@ html.lx-on body { overscroll-behavior: none; }
 @media (max-width: 699px) { .lx-review-sub { display: none; } }
 .lx-rvpill { position: absolute; left: 50%; transform: translateX(-50%); z-index: 5; display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 11px; border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--border-strong)); border-radius: 999px; background: var(--surface); color: var(--accent); font-size: 12px; font-weight: 550; box-shadow: var(--shadow-lg); cursor: pointer; }
 .lx-rvpill.up { top: 10px; }
-.lx-rvpill.down { bottom: calc(var(--lx-ask-h, 110px) + 30px); }
+.lx-rvpill.down { bottom: 16px; }
 .lx-rvpill:hover { background: color-mix(in srgb, var(--accent) 8%, var(--surface)); }
 
 /* the source and PDF bars fold as their panes get narrower */
@@ -629,3 +629,27 @@ html.lx-on body { overscroll-behavior: none; }
 .lx-fs-val { min-width: 44px; text-align: center; font-variant-numeric: tabular-nums; color: var(--text); }
 .lx-fs-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .lx-fs-reset { border: 0; background: none; padding: 2px 4px; color: var(--accent); font: inherit; font-size: 12.5px; cursor: pointer; }
+
+/* chat message times: "2 minutes ago" and copy, shown on hover; the full date on the time */
+.lx-msg.you { position: relative; }
+.lx-ma { display: flex; align-items: center; gap: 2px; opacity: 0; transition: opacity .12s; }
+.lx-ma.you { position: absolute; top: 100%; right: 0; padding-top: 2px; pointer-events: none; }
+.lx-msg.you:has(> .lx-ma) { margin-bottom: 24px; }
+.lx-ma.reply { margin: -8px 0 0 -4px; }
+.lx-msg.you:hover > .lx-ma, .lx-msg.claude:hover + .lx-ma, .lx-ma:hover, .lx-ma:focus-within { opacity: 1; pointer-events: auto; }
+@media (hover: none) { .lx-ma { opacity: 1; pointer-events: auto; } }
+.lx-ma-btn { display: grid; place-items: center; width: 26px; height: 24px; border: 0; border-radius: 6px; background: transparent; color: var(--muted); cursor: pointer; }
+.lx-ma-btn:hover { background: var(--surface-2); color: var(--text); }
+.lx-ma-time { padding: 0 6px; font-size: 11.5px; color: var(--muted); white-space: nowrap; cursor: default; }
+
+/* the prompt, docked at the bottom of the source pane (or the PDF pane when it shows alone) */
+.lx-ask { position: relative; left: auto; bottom: auto; transform: none; width: auto; z-index: 4; pointer-events: auto; flex: none; padding: 8px 10px max(10px, var(--sab)); border-top: 1px solid var(--border); background: var(--surface); }
+.lx-pdf > .lx-ask { background: var(--bg); }
+.lx-askcard { box-shadow: none; backdrop-filter: none; -webkit-backdrop-filter: none; background: var(--surface); border-radius: 12px; }
+.lx-ask-rz { position: absolute; top: -4px; left: 0; right: 0; height: 8px; cursor: row-resize; z-index: 5; touch-action: none; }
+.lx-ask-rz::after { content: ""; position: absolute; left: 0; right: 0; top: 3px; height: 2px; background: transparent; transition: background .12s; }
+.lx-ask-rz:hover::after, body.resizing-y .lx-ask-rz::after { background: var(--accent); }
+body.resizing-y { cursor: row-resize; user-select: none; }
+.lx-ask.sized .lx-askcard { height: var(--lx-ask-size); }
+.lx-ask.sized .lx-threadbox { flex: 1; min-height: 0; max-height: none; }
+.lx-ask.sized .lx-threadbox[hidden] ~ .lx-input { flex: 1; max-height: none; }

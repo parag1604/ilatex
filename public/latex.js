@@ -17,6 +17,7 @@ pdfjs.GlobalWorkerOptions.workerSrc = "/vendor/m/pdfjs-worker";
 let C; // helpers from app.js: h, icon, api, state, modeToggle, modelSelect, effortSelect, usageRing, loadUsage, renderMarkdown, toast, tOpts
 let root, view; // root element; the open project's workspace
 const I = {
+  copy: "M10 9h9a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1v-9a1 1 0 0 1 1-1z M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1",
   file: "M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z M14 3v5h5",
   tex: "M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z M14 3v5h5 M8.5 13h4 M10.5 13v5",
   bib: "M4 19.5A2.5 2.5 0 0 1 6.5 17H20 M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z",
@@ -55,7 +56,36 @@ const h = (...a) => C.h(...a);
 const lapi = (pid, p, opts) => C.api(`/api/latex/${pid}${p ? "/" + p : ""}`, opts);
 const fileIcon = (p) => /\.tex$/i.test(p) ? "tex" : /\.bib$/i.test(p) ? "bib" : /\.(png|jpe?g|gif|webp|svg|pdf|eps)$/i.test(p) ? "image" : "file";
 const baseName = (p) => p.split("/").pop();
-const ago = (ms) => { if (!ms) return ""; const s = (Date.now() - ms) / 1000; return s < 60 ? "just now" : s < 3600 ? `${Math.floor(s / 60)} min ago` : s < 86400 ? `${Math.floor(s / 3600)} h ago` : new Date(ms).toLocaleDateString(); };
+
+// Chat message times: "2 minutes ago" beside a copy button on hover, the full date on the time.
+const fullWhen = (t) => new Date(t).toLocaleString([], C.tOpts({ dateStyle: "medium", timeStyle: "short" }));
+function agoLong(t) {
+  const s = (Date.now() - t) / 1000, rtf = new Intl.RelativeTimeFormat([], { numeric: "auto" });
+  if (s < 60) return "Just now";
+  // rounded to the nearest unit, so a reply 2 h 59 min old reads "3 hours ago" like its question
+  const m = Math.round(s / 60), hr = Math.round(s / 3600), d = Math.round(s / 86400);
+  if (m < 60) return rtf.format(-m, "minute");
+  if (hr < 24) return rtf.format(-hr, "hour");
+  if (d < 30) return rtf.format(-d, "day");
+  return new Date(t).toLocaleDateString([], { day: "numeric", month: "short", year: "numeric" });
+}
+function msgActs(t, text, cls) {
+  const copy = h("button", { type: "button", class: "lx-ma-btn", title: "Copy", "aria-label": "Copy", onclick: async (ev) => {
+    ev.stopPropagation();
+    try { await navigator.clipboard.writeText(text()); C.toast("Copied"); } catch { C.toast("Couldn't copy"); }
+  } }, ic("copy", 14));
+  const time = typeof t === "number" ? h("span", { class: "lx-ma-time", title: fullWhen(t), "data-ago": t, text: agoLong(t) }) : null;
+  // the desktop app's order: on your messages the time comes first, on replies the buttons do
+  return h("div", { class: `lx-ma ${cls}` }, ...(cls === "you" ? [time, copy] : [copy, time]));
+}
+// "5 minutes ago" goes stale while the page is open: refreshed when you point at it
+document.addEventListener("pointerover", (ev) => {
+  const m = ev.target.closest?.(".lx-msg, .lx-ma");
+  if (!m) return;
+  const row = m.classList.contains("lx-ma") ? m : m.classList.contains("you") ? m.querySelector(".lx-ma") : m.nextElementSibling;
+  for (const c of row?.querySelectorAll?.("[data-ago]") || []) c.textContent = agoLong(+c.dataset.ago);
+});
+const ago = (ms) => { if (!ms) return ""; const s = (Date.now() - ms) / 1000; return s < 60 ? "Just now" : s < 3600 ? `${Math.floor(s / 60)} min ago` : s < 86400 ? `${Math.floor(s / 3600)} h ago` : new Date(ms).toLocaleDateString(); };
 // Editor font choices. Each falls back to the default monospace if it isn't installed.
 const ED_FONTS = [["", "Default monospace"], ["'JetBrains Mono', var(--mono)", "JetBrains Mono"], ["'Fira Code', 'FiraCode Nerd Font', var(--mono)", "Fira Code"],
   ["'Source Code Pro', var(--mono)", "Source Code Pro"], ["'DejaVu Sans Mono', var(--mono)", "DejaVu Sans Mono"], ["var(--font)", "Sans-serif"], ["Charter, Georgia, 'Times New Roman', serif", "Serif"]];
@@ -499,7 +529,7 @@ class Workspace {
     this.dragEdge(rz1, "files", (x) => x - this.main.getBoundingClientRect().left, 160, 420);
     this.dragEdge(rz2, "pdf", (x) => this.main.getBoundingClientRect().right - x, 280, () => this.main.clientWidth - 420);
     this.histEl = h("aside", { class: "lx-hist", hidden: true });
-    root.replaceChildren(top, h("div", { class: "lx-body" }, this.main, this.scrim, this.askWrap, this.histEl));
+    root.replaceChildren(top, h("div", { class: "lx-body" }, this.main, this.scrim, this.histEl));
     // Phones and portrait tablets show one pane at a time (the source or the PDF); wider screens can split.
     this.narrowMq = matchMedia("(max-width: 899px), (max-width: 1180px) and (orientation: portrait)");
     this._mq = () => this.applyView();
@@ -529,6 +559,9 @@ class Workspace {
     const showEd = view !== "pdf", showPdf = view !== "editor";
     const filesDocked = !narrow && this.filesOn, filesDrawer = narrow && this.filesDrawer;
     this.editorEl.hidden = !showEd; this.pdfEl.hidden = !showPdf;
+    // the prompt sits at the bottom of the source pane, or of the PDF when that's all that shows
+    const dock = showEd ? this.editorEl : this.pdfEl;
+    if (this.askWrap.parentNode !== dock) dock.append(this.askWrap);
     this.rz2.hidden = !(showEd && showPdf);
     this.filesEl.hidden = !(filesDocked || filesDrawer); this.rz1.hidden = !filesDocked;
     this.filesEl.classList.toggle("drawer", narrow);
@@ -971,9 +1004,8 @@ class Workspace {
   // How many changes are above and below what's on screen.
   visibleLines() {
     const sd = this.cm.scrollDOM, r = sd.getBoundingClientRect(), doc = this.cm.state.doc;
-    const askH = parseFloat(getComputedStyle(this.cmHost).getPropertyValue("--lx-ask-h")) || 0;
     const x = r.left + Math.min(80, r.width / 2);
-    const top = this.cm.posAtCoords({ x, y: r.top + 6 }, false), bot = this.cm.posAtCoords({ x, y: Math.max(r.top + 10, r.bottom - askH - 34) }, false);
+    const top = this.cm.posAtCoords({ x, y: r.top + 6 }, false), bot = this.cm.posAtCoords({ x, y: Math.max(r.top + 10, r.bottom - 34) }, false);
     return [doc.lineAt(top).number - 1, doc.lineAt(bot).number - 1];
   }
   revSides() {
@@ -1533,7 +1565,8 @@ class Workspace {
         tbtn("collapse", "Hide", { onclick: () => this.showThread(false) })),
       this.thread, this.actEl);
     this.showBtn = h("button", { type: "button", class: "lx-showthread", hidden: true, onclick: () => this.showThread(true) }, ic("expand", 13), h("span", { text: "Show conversation" }));
-    this.askWrap = h("div", { class: "lx-ask" },
+    this.askRz = h("div", { class: "lx-ask-rz", title: "Drag to resize · double-click for the default size" });
+    this.askWrap = h("div", { class: "lx-ask" }, this.askRz,
       h("div", { class: "lx-askcard" },
         this.threadBox, this.showBtn,
         (this.fixCard = h("div", { class: "lx-fixcard", hidden: true })),
@@ -1542,8 +1575,28 @@ class Workspace {
         h("div", { class: "lx-askbar" }, h("div", { class: "copts" }, this.model, this.effort, C.usageRing()), h("span", { class: "lx-grow" }), this.sendBtn)));
     C.loadUsage();
     requestAnimationFrame(() => C.refitSelects?.());
-    // the editor and PDF leave room at the bottom for the prompt, however tall it gets
-    new ResizeObserver(() => root?.style.setProperty("--lx-ask-h", `${this.askWrap.firstChild.offsetHeight}px`)).observe(this.askWrap.firstChild);
+    this.askResizer();
+  }
+  // Drag the prompt's top edge to make it taller or shorter: more of the conversation when it's
+  // open, a bigger box to type in when it's folded away. Kept in this browser; double-click resets.
+  askResizer() {
+    const card = this.askWrap.querySelector(".lx-askcard");
+    const set = (px) => {
+      if (!px) { this.askWrap.classList.remove("sized"); this.askWrap.style.removeProperty("--lx-ask-size"); return; }
+      this.askWrap.classList.add("sized"); this.askWrap.style.setProperty("--lx-ask-size", `${px}px`);
+    };
+    set(Number(localStorage.getItem("ilx-ask-h")) || 0);
+    this.askRz.addEventListener("pointerdown", (e) => {
+      e.preventDefault(); this.askRz.setPointerCapture(e.pointerId); document.body.classList.add("resizing-y");
+      const y0 = e.clientY, h0 = card.offsetHeight, room = () => (this.askWrap.parentNode?.clientHeight || innerHeight) - 120;
+      const move = (ev) => {
+        set(Math.round(Math.max(110, Math.min(room(), h0 + y0 - ev.clientY))));
+        if (y0 - ev.clientY > 20 && this.threadBox.hidden && this.thread.childElementCount) this.showThread(true);
+      };
+      const up = () => { this.askRz.removeEventListener("pointermove", move); document.body.classList.remove("resizing-y"); const v = parseInt(this.askWrap.style.getPropertyValue("--lx-ask-size")); if (v) localStorage.setItem("ilx-ask-h", v); };
+      this.askRz.addEventListener("pointermove", move); this.askRz.addEventListener("pointerup", up, { once: true });
+    });
+    this.askRz.addEventListener("dblclick", () => { set(0); localStorage.removeItem("ilx-ask-h"); });
   }
   updateSelectionChip() {
     const sel = this.cm.state.selection.main;
@@ -1649,7 +1702,7 @@ class Workspace {
     for (const e of d.events || []) this.chatEvent(e, true);
     this.showBtn.hidden = !this.thread.childElementCount || !this.threadBox.hidden;
     const running = d.live && (d.live.status === "running" || d.live.status === "starting");
-    if (running) this.setRunning(true, Date.now());
+    if (running) this.setRunning(true, Date.now()); else this.endTurn();
     for (const p of d.live?.pending || []) if (!this.thread.querySelector(`.lx-pend[data-pid="${p.pid}"]`)) { this.thread.append(this.pendingCard(p)); this.showThread(true); }
     const es = this.chatEs = new EventSource(`/api/latex/${this.pid}/chatstream?after=${this.lastSeq}`);
     es.onmessage = (m) => {
@@ -1671,14 +1724,18 @@ class Workspace {
         const sel = text.match(/selected this text in (\S+), lines (\d+)-(\d+)/);
         const isFix = /^Request: (Fix (these LaTeX compile errors|this LaTeX compile error)|Auto-fix after a save|Go ahead and fix these)/m.test(text);
         const shown = isFix ? (req ? req[1].split("\n")[0].replace(/:$/, "") : "Fix errors") : req ? req[1] : text;
-        this.thread.append(h("div", { class: "lx-msg you" }, sel ? h("div", { class: "lx-msg-ctx" }, ic("tex", 12), `${baseName(sel[1])} · lines ${sel[2]}–${sel[3]}`) : null, h("div", { class: "lx-msg-t", text: shown.slice(0, 2000) })));
+        this.endTurn(); // the turn before this message is over
+        this.thread.append(h("div", { class: "lx-msg you" }, sel ? h("div", { class: "lx-msg-ctx" }, ic("tex", 12), `${baseName(sel[1])} · lines ${sel[2]}–${sel[3]}`) : null, h("div", { class: "lx-msg-t", text: shown.slice(0, 2000) }),
+          msgActs(e.t, () => shown, "you")));
         if (!history) this.turnTouched = false;
         break;
       }
       case "text": {
         this.dropDraft();
         if (this.fixTurn && !history) this.fixReply = e.text;
-        this.thread.append(C.renderMarkdown(String(e.text).replace(/^\s*NEEDS INPUT:\s*/i, ""), "lx-msg claude md"));
+        const raw = String(e.text).replace(/^\s*NEEDS INPUT:\s*/i, ""), el = C.renderMarkdown(raw, "lx-msg claude md");
+        el._raw = raw; if (typeof e.t === "number") el.dataset.t = e.t;
+        this.thread.append(el);
         break;
       }
       case "tool": {
@@ -1701,7 +1758,7 @@ class Workspace {
       case "activity": this.activity = e; if (this.chatRunning) this.drawAct(); return;
       case "status": {
         const on = e.status === "running" || e.status === "starting";
-        if (!history) { if (on && !this.chatRunning) this.setRunning(true, Date.now()); else if (!on && this.chatRunning) { this.dropDraft(); this.setRunning(false); C.loadUsage(true); } }
+        if (!history) { if (on && !this.chatRunning) this.setRunning(true, Date.now()); else if (!on && this.chatRunning) { this.dropDraft(); this.setRunning(false); C.loadUsage(true); this.endTurn(); } }
         for (const el of this.thread.querySelectorAll(".lx-pend:not(.done)")) if (!(e.pending || []).some((p) => p.pid === el.dataset.pid)) { el.classList.add("done"); el.querySelector(".lx-pend-acts")?.remove(); }
         return;
       }
@@ -1713,6 +1770,17 @@ class Workspace {
     }
     this.showBtn.hidden = !this.thread.childElementCount || !this.threadBox.hidden;
     if (stick || !history) this.thread.scrollTop = this.thread.scrollHeight;
+  }
+  // A turn ended at the bottom of the thread: its newest reply gets a copy-and-time row.
+  endTurn() {
+    let last = null; const rows = [];
+    for (let n = this.thread.lastElementChild; n && !n.classList.contains("you"); n = n.previousElementSibling) {
+      if (n.classList.contains("lx-ma")) rows.push(n);
+      else if (!last && n.classList.contains("claude") && !n.classList.contains("draft")) last = n;
+    }
+    const keep = last?.nextElementSibling?.classList.contains("lx-ma") ? last.nextElementSibling : null;
+    for (const r of rows) if (r !== keep) r.remove();
+    if (last && !keep) last.after(msgActs(+last.dataset.t || undefined, () => last._raw || last.innerText, "reply"));
   }
   dropDraft() { this.draftEl?.remove(); this.draftEl = null; this.draftText = ""; }
   pendingCard(p) {
