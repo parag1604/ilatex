@@ -182,6 +182,7 @@ model names you want in `models`. Results vary with each model's tool-calling qu
 | `allowedCidrs` | loopback | Only these addresses can connect at all |
 | `tls` | none | `{ "key": "...", "cert": "..." }` (paths relative to the config folder) to serve HTTPS |
 | `claudePath` | the SDK's own | Path to a `claude` executable to use instead |
+| `autoCompactWindow` | `400000` | Tokens at which a Claude conversation is compacted (at least 100000) |
 | `claude` | `true` | `false` to hide Claude models |
 | `endpoints` | `[]` | Other model servers ([above](#local-models-and-other-servers)) |
 | `links` | `[]` | Extra links for the app menu: `[{ "label": "...", "url": "https://..." }]`; `{host}` in a URL becomes the host the page was opened on |
