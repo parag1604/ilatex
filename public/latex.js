@@ -1509,8 +1509,14 @@ class Workspace {
     const r = pg.getBoundingClientRect();
     const x = (e.clientX - r.left) / this.curScale, y = (e.clientY - r.top) / this.curScale;
     try {
-      const [{ at }, word] = await Promise.all([lapi(this.pid, `synctex?page=${pg.dataset.n}&x=${x.toFixed(2)}&y=${y.toFixed(2)}`), this.wordAt(pg, x, y).catch(() => null)]);
-      if (!at) return C.toast("Couldn't find that spot in the source.");
+      const q = `synctex?page=${pg.dataset.n}&x=${x.toFixed(2)}&y=${y.toFixed(2)}`;
+      let [{ at }, word] = await Promise.all([lapi(this.pid, q), this.wordAt(pg, x, y).catch(() => null)]);
+      if (at?.stale) { // the last build had no SyncTeX data (the assistant built it): rebuild, then look again
+        C.toast("Rebuilding the PDF's link to the source…");
+        await this.compile({ quiet: true, trigger: "sync" });
+        ({ at } = await lapi(this.pid, q));
+      }
+      if (!at?.file) return C.toast("Couldn't find that spot in the source.");
       this.showPane("editor");
       await this.openFile(at.file, { line: at.line });
       if (word) this.selectNear(at.line, word);
@@ -1546,8 +1552,10 @@ class Workspace {
     if (!this.current || !this.pdfDoc) return;
     const line = this.cm.state.doc.lineAt(this.cm.state.selection.main.head).number;
     try {
-      const { at } = await lapi(this.pid, `synctex?file=${encodeURIComponent(this.current)}&line=${line}`);
-      if (!at) return C.toast("That line isn't in the PDF (compile first, or it may be in an unused file).");
+      const q = `synctex?file=${encodeURIComponent(this.current)}&line=${line}`;
+      let { at } = await lapi(this.pid, q);
+      if (at?.stale) { C.toast("Rebuilding the PDF's link to the source…"); await this.compile({ quiet: true, trigger: "sync" }); ({ at } = await lapi(this.pid, q)); }
+      if (!at?.page) return C.toast("That line isn't in the PDF (compile first, or it may be in an unused file).");
       if (this.shown === "editor") { this.showPane("pdf"); await new Promise((r) => setTimeout(r, 250)); }
       const pg = this.pdfScroll.querySelector(`.lx-pg[data-n="${at.page}"]`);
       if (!pg) return;
