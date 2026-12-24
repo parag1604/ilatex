@@ -915,20 +915,32 @@ class Workspace {
       if (foreign.some((p) => !this.tree.some((f) => f.path === p))) { clearTimeout(this.treeTimer); this.treeTimer = setTimeout(() => this.loadTree(), 300); }
       for (const p of foreign) {
         const d = this.docs.get(p);
-        if (!d || d.kind !== "text") continue;
-        lapi(this.pid, `file?path=${encodeURIComponent(p)}`).then((r) => {
-          const shown = p === this.current ? this.cm.state.doc.toString() : d.state?.doc.toString();
-          if (r.text === shown) { d.hash = r.hash; return; }
-          if (d.dirty) { d.diskText = r.text; d.diskHash = r.hash; if (p === this.current) { this.setSave("conflict"); this.showConflict(p, d); } return; }
-          this.replaceDoc(p, d, r.text, r.hash, this.chatRunning);
-          if (p === this.current) this.flashSave(this.chatRunning ? "Edited by the assistant" : "Updated on disk");
-        }).catch(() => {});
+        if (d?.kind === "text") this.syncFromDisk(p, d, this.chatRunning).catch(() => {});
       }
       if (foreign.some((p) => /\.(tex|bib|sty|cls|bst|png|jpe?g|pdf|eps|svg)$/i.test(p))) {
         if (this.chatRunning) this.compileAfterTurn = true; // Claude saved: compile once its turn is done
         // changes from anything else (git, another editor) only reload; they don't compile
       }
     };
+  }
+  // Bring an open file up to date with the disk (or flag a conflict if you have unsaved typing).
+  async syncFromDisk(p, d, byClaude) {
+    const r = await lapi(this.pid, `file?path=${encodeURIComponent(p)}`);
+    if (this.docs.get(p) !== d) return;
+    const shown = p === this.current ? this.cm.state.doc.toString() : d.state?.doc.toString();
+    if (r.text === shown) { d.hash = r.hash; return; }
+    if (d.dirty) { d.diskText = r.text; d.diskHash = r.hash; if (p === this.current) { this.setSave("conflict"); this.showConflict(p, d); } return; }
+    this.replaceDoc(p, d, r.text, r.hash, byClaude);
+    if (p === this.current) this.flashSave(byClaude ? "Edited by the assistant" : "Updated on disk");
+  }
+  // When a turn ends, check every open file against the disk before showing the review: if a change
+  // notice was missed, the review would be worked out against stale text (showing changes that never
+  // happened, or closing a review because the stale text matched the text from before the turn).
+  async recheckDocs() {
+    this.rechecking = true;
+    try { await Promise.all([...this.docs].filter(([, d]) => d.kind === "text").map(([p, d]) => this.syncFromDisk(p, d, true).catch(() => {}))); }
+    finally { this.rechecking = false; }
+    if (this.cm && this.current) this.drawReview();
   }
   flashSave(text) { this.saveState.className = "lx-save updated"; this.saveState.textContent = text; setTimeout(() => this.setSave(this.docs.get(this.current)?.dirty ? "edited" : "saved"), 2500); }
 
@@ -958,6 +970,7 @@ class Workspace {
   drawReview() {
     const path = this.current, d = path && this.docs.get(path);
     const base = d?.kind === "text" ? d.reviewBase : null;
+    if (this.rechecking) return; // the end-of-turn disk check draws when it's done
     if (base == null || this.chatRunning) { // nothing to review, or Claude is still working: wait for the turn to end
       this.hunks = []; this.reviewBar.hidden = true; this.cm.dispatch({ effects: setReviewDeco.of(Decoration.none) }); this.drawRevPills(); return;
     }
@@ -1669,7 +1682,8 @@ class Workspace {
   setRunning(on, since) {
     const was = this.chatRunning;
     this.chatRunning = on;
-    if (was !== on && this.cm && this.current) this.drawReview(); // review waits for the turn to end
+    if (was !== on && on && this.cm && this.current) this.drawReview(); // review waits for the turn to end
+    if (was && !on) this.recheckDocs(); // ...then is drawn against what's really on disk
     this.sendBtn.classList.toggle("stop", on);
     this.sendBtn.title = on ? "Stop (or type to queue a message)" : "Send (Enter)";
     this.sendBtn.replaceChildren(ic(on ? "stop" : "send", on ? 13 : 16));
