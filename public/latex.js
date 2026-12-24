@@ -37,7 +37,10 @@ const I = {
   err: "M12 9v4 M12 17h.01 M10.3 3.9L1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z",
   warn: "M12 8v4 M12 16h.01 M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z", info: "M12 16v-4 M12 8h.01 M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z",
   check: "M5 12l5 5L20 7", back: "M15 18l-6-6 6-6", trash: "M3 6h18 M8 6V4h8v2 M6 6l1 14h10l1-14",
-  edit: "M12 20h9 M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z", star: "M12 3l2.8 5.7 6.2.9-4.5 4.4 1 6.2L12 17.3 6.5 20.2l1-6.2L3 9.6l6.2-.9z",
+  edit: "M12 20h9 M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z",
+  attach: "M21.4 11.1l-9.2 9.2a6 6 0 0 1-8.5-8.5l9.2-9.2a4 4 0 0 1 5.7 5.7l-9.2 9.2a2 2 0 0 1-2.8-2.8l8.5-8.5",
+  think: "M9 18h6 M10 21h4 M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2.1h5c0-.9.4-1.6 1-2.1A6 6 0 0 0 12 3z",
+  task: "M4 17l6-6-6-6 M12 19h8", star: "M12 3l2.8 5.7 6.2.9-4.5 4.4 1 6.2L12 17.3 6.5 20.2l1-6.2L3 9.6l6.2-.9z",
   chat: "M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z", collapse: "M6 9l6 6 6-6", expand: "M18 15l-6-6-6 6",
   moon: "M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z", sun: "M12 4V2 M12 22v-2 M4.9 4.9L3.5 3.5 M20.5 20.5l-1.4-1.4 M4 12H2 M22 12h-2 M4.9 19.1l-1.4 1.4 M20.5 3.5l-1.4 1.4 M12 7a5 5 0 1 0 0 10 5 5 0 0 0 0-10z",
   sidebar: "M3 5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z M9 3v18",
@@ -69,14 +72,31 @@ function agoLong(t) {
   if (d < 30) return rtf.format(-d, "day");
   return new Date(t).toLocaleDateString([], { day: "numeric", month: "short", year: "numeric" });
 }
-function msgActs(t, text, cls) {
+function msgActs(t, text, cls, extra = []) {
   const copy = h("button", { type: "button", class: "lx-ma-btn", title: "Copy", "aria-label": "Copy", onclick: async (ev) => {
     ev.stopPropagation();
     try { await navigator.clipboard.writeText(text()); C.toast("Copied"); } catch { C.toast("Couldn't copy"); }
   } }, ic("copy", 14));
   const time = typeof t === "number" ? h("span", { class: "lx-ma-time", title: fullWhen(t), "data-ago": t, text: agoLong(t) }) : null;
   // the desktop app's order: on your messages the time comes first, on replies the buttons do
-  return h("div", { class: `lx-ma ${cls}` }, ...(cls === "you" ? [time, copy] : [copy, time]));
+  return h("div", { class: `lx-ma ${cls}` }, ...(cls === "you" ? [time, ...extra, copy] : [copy, ...extra, time]));
+}
+// Steps folded into one line, like the desktop app: "Read 3 files, edited 1 file, ran 2 commands".
+function stepKind(name) {
+  if (/^(Read)$/.test(name)) return "read";
+  if (/^(Grep|Glob)$/.test(name)) return "search";
+  if (/^(Edit|Write|MultiEdit|NotebookEdit)$/.test(name)) return "edit";
+  if (name === "Bash") return "run";
+  if (/^Web(Search|Fetch)$/.test(name)) return "web";
+  if (/^(Agent|Task)$/.test(name)) return "agent";
+  return "tool";
+}
+function stepSummary(n, thoughts) {
+  const pl = (k, one, many) => (n[k] ? `${one.replace("#", n[k])}${n[k] > 1 ? many : ""}` : null);
+  const parts = [pl("read", "read # file", "s"), pl("edit", "edited # file", "s"), pl("search", "searched # time", "s"), pl("run", "ran # command", "s"),
+    pl("web", "looked at # web page", "s"), pl("agent", "ran # subagent", "s"), pl("tool", "used # tool", "s")].filter(Boolean);
+  const s = parts.join(", ") || (thoughts ? "Thought" : "Working");
+  return s.charAt(0).toUpperCase() + s.slice(1);
 }
 // "5 minutes ago" goes stale while the page is open: refreshed when you point at it
 document.addEventListener("pointerover", (ev) => {
@@ -1572,9 +1592,19 @@ class Workspace {
     this.input = h("textarea", { rows: 1, class: "lx-input", placeholder: "Ask the assistant to change the document…  (select text to include it)" });
     this.input.addEventListener("input", () => { this.input.style.height = "auto"; this.input.style.height = Math.min(this.input.scrollHeight, 200) + "px"; this.sendBtn.classList.toggle("is-empty", !this.input.value.trim()); });
     this.input.addEventListener("keydown", (e) => {
-      if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); this.send(); }
-      if (e.key === "Escape") { this.input.blur(); this.cm.focus(); }
+      // Enter sends (queued if the assistant is working); Ctrl+Enter puts it into the running turn now
+      if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); this.send(undefined, { now: (e.ctrlKey || e.metaKey) && this.chatRunning }); }
+      else if (e.key === "Tab" && !e.shiftKey && !this.input.value && this.suggestion) { e.preventDefault(); this.input.value = this.suggestion; this.input.dispatchEvent(new Event("input")); }
+      else if (e.key === "Escape") { if (this.chatRunning) { e.preventDefault(); this.stopClaude(); } else { this.input.blur(); this.cm.focus(); } }
     });
+    // Files and pictures: the paperclip, pasting, or dropping them on the message box
+    this.attached = [];
+    this.fileInput = h("input", { type: "file", multiple: true, hidden: true, onchange: () => { this.addFiles([...this.fileInput.files]); this.fileInput.value = ""; } });
+    this.input.addEventListener("paste", (e) => { const fs_ = [...(e.clipboardData?.files || [])]; if (fs_.length) { e.preventDefault(); this.addFiles(fs_); } });
+    this.attachEl = h("div", { class: "lx-attach", hidden: true });
+    this.queueEl = h("div", { class: "lx-queue", hidden: true });
+    this.tasksEl = h("div", { class: "lx-tasks", hidden: true });
+    this.ctxMeter = h("span", { class: "lx-ctxm", hidden: true });
     // LaTeX edits are small and frequent: Haiku at medium effort unless you pick something else.
     this.model = C.modelSelect(localStorage.getItem("ilx-model") || (C.state.app?.claude !== false ? "haiku" : ""));
     this.effort = C.effortSelect(this.model, localStorage.getItem("ilx-effort") || "medium");
@@ -1587,16 +1617,23 @@ class Workspace {
       h("div", { class: "lx-th-h" }, ic("sparkle", 14), h("span", { text: "Assistant" }), h("span", { class: "lx-grow" }),
         tbtn("chat", "Start a new conversation", { onclick: () => this.newChat() }),
         tbtn("collapse", "Hide", { onclick: () => this.showThread(false) })),
-      this.thread, this.actEl);
+      this.thread, this.tasksEl, this.actEl);
     this.showBtn = h("button", { type: "button", class: "lx-showthread", hidden: true, onclick: () => this.showThread(true) }, ic("expand", 13), h("span", { text: "Show conversation" }));
     this.askRz = h("div", { class: "lx-ask-rz", title: "Drag to resize · double-click for the default size" });
     this.askWrap = h("div", { class: "lx-ask" }, this.askRz,
       h("div", { class: "lx-askcard" },
         this.threadBox, this.showBtn,
         (this.fixCard = h("div", { class: "lx-fixcard", hidden: true })),
+        this.queueEl,
         this.ctxChip,
-        this.input,
-        h("div", { class: "lx-askbar" }, h("div", { class: "copts" }, this.model, this.effort, C.usageRing()), h("span", { class: "lx-grow" }), this.sendBtn)));
+        this.attachEl,
+        this.input, this.fileInput,
+        h("div", { class: "lx-askbar" }, tbtn("attach", "Attach files or pictures (or paste or drop them here)", { onclick: () => this.fileInput.click() }),
+          h("div", { class: "copts" }, this.model, this.effort, C.usageRing()), h("span", { class: "lx-grow" }), this.ctxMeter, this.sendBtn)));
+    const card = this.askWrap.querySelector(".lx-askcard");
+    card.addEventListener("dragover", (e) => { if ([...(e.dataTransfer?.types || [])].includes("Files")) { e.preventDefault(); e.stopPropagation(); card.classList.add("drop"); } });
+    card.addEventListener("dragleave", () => card.classList.remove("drop"));
+    card.addEventListener("drop", (e) => { if (!e.dataTransfer?.files?.length) return; e.preventDefault(); e.stopPropagation(); card.classList.remove("drop"); this.addFiles([...e.dataTransfer.files]); });
     C.loadUsage();
     requestAnimationFrame(() => C.refitSelects?.());
     this.askResizer();
@@ -1655,13 +1692,17 @@ class Workspace {
     this.drawChip();
     this.input.focus();
   }
-  async send(text, { noSelection, label, model, effort, quiet } = {}) {
+  async send(text, { noSelection, label, model, effort, quiet, now } = {}) {
+    const typed = text == null;
     text = (text ?? this.input.value).trim();
     if (!text) return;
+    const files = typed ? this.attached.splice(0) : [];
+    if (typed) this.drawFiles();
     const sel = noSelection ? null : this.selection;
     const line = this.current && !this.cmHost.hidden ? this.cm.state.doc.lineAt(this.cm.state.selection.main.head).number : undefined;
     await this.saveAllNow();
-    const body = { text, label, file: this.current, line, model: model || this.model.value, effort: effort || this.effort.value, ...(sel ? { selection: sel.text, from: sel.from, to: sel.to, file: sel.file } : {}) };
+    const body = { text, label, file: this.current, line, model: model || this.model.value, effort: effort || this.effort.value, ...(sel ? { selection: sel.text, from: sel.from, to: sel.to, file: sel.file } : {}),
+      ...(files.length ? { attachments: files.map(({ name, type, data }) => ({ name, type, data })) } : {}), ...(now ? { now: true } : {}) };
     if (!label) { this.input.value = ""; this.input.style.height = "auto"; this.sendBtn.classList.add("is-empty"); }
     this.selection = null; this.ctxPinned = false; this.drawChip();
     this.pendingLabel = label;
@@ -1671,7 +1712,81 @@ class Workspace {
       const { sessionId } = await lapi(this.pid, "ask", { method: "POST", body });
       this.proj.sessionId = sessionId;
       if (!this.chatEs) this.connectChat();
-    } catch (e) { this.setRunning(false); C.toast(e.message); if (!label) this.input.value = text; }
+    } catch (e) { if (!this.queue?.length) this.setRunning(false); C.toast(e.message); if (!label) { this.input.value = text; this.attached.push(...files); this.drawFiles(); } }
+  }
+  // ---- attachments ----
+  async addFiles(list) {
+    const total = () => this.attached.reduce((n, f) => n + f.size, 0);
+    for (const f of list) {
+      if (this.attached.length >= 10) { C.toast("At most 10 files per message."); break; }
+      if (total() + f.size > 25 * 2 ** 20) { C.toast(`${f.name} is too big: a message can carry 25 MB of files.`); continue; }
+      const data = await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(",")[1] || ""); r.onerror = () => rej(r.error); r.readAsDataURL(f); }).catch(() => null);
+      if (data == null) { C.toast(`Couldn't read ${f.name}.`); continue; }
+      this.attached.push({ name: f.name || "pasted.png", type: f.type, size: f.size, data, url: f.type.startsWith("image/") ? URL.createObjectURL(f) : null });
+    }
+    this.drawFiles();
+    this.input.focus();
+  }
+  drawFiles() {
+    this.attachEl.hidden = !this.attached.length;
+    this.attachEl.replaceChildren(...this.attached.map((f, i) => h("span", { class: "lx-att big", title: f.name },
+      f.url ? h("img", { src: f.url, alt: "" }) : ic("attach", 12), h("span", { class: "lx-att-n", text: f.name }),
+      h("button", { type: "button", class: "lx-ctx-x", title: "Remove", "aria-label": "Remove", onclick: () => { const [x] = this.attached.splice(i, 1); if (x?.url) URL.revokeObjectURL(x.url); this.drawFiles(); } }, ic("x", 11)))));
+  }
+  // ---- messages waiting for the turn to end ----
+  drawQueue() {
+    const q = this.queue || [];
+    this.queueEl.hidden = !q.length;
+    this.queueEl.replaceChildren(...q.map((m) => h("div", { class: "lx-queue-i" },
+      h("span", { class: "lx-queue-l", text: "Queued" }),
+      h("span", { class: "lx-queue-t", text: m.text + (m.files ? ` (+${m.files} file${m.files > 1 ? "s" : ""})` : "") }),
+      h("button", { type: "button", class: "btn small", text: "Send now", title: "Put it into the running turn", onclick: () => lapi(this.pid, "queue", { method: "POST", body: { qid: m.qid } }).catch((e) => C.toast(e.message)) }),
+      h("button", { type: "button", class: "lx-ctx-x", title: "Don't send it", "aria-label": "Remove", onclick: () => lapi(this.pid, "queue", { method: "POST", body: { qid: m.qid, drop: true } }).catch((e) => C.toast(e.message)) }, ic("x", 12)))));
+  }
+  // ---- suggested next request (Tab takes it) ----
+  drawSuggestion() {
+    this.input.placeholder = this.suggestion ? `${this.suggestion}   (Tab)` : "Ask the assistant to change the document…  (select text to include it)";
+    this.input.classList.toggle("suggest", !!this.suggestion);
+  }
+  // ---- background tasks (commands and subagents the assistant runs) ----
+  drawTasks() {
+    const all = this.tasks || [], running = all.filter((t) => t.status === "running");
+    const shown = this.tasksAll ? all : running;
+    this.tasksEl.hidden = !all.length || (!running.length && !this.tasksAll);
+    clearInterval(this.taskTimer); this.taskTimer = running.length ? setInterval(() => this.drawTasks(), 1000) : null;
+    const secs = (t) => { const n = Math.round(((t.ended || Date.now()) - t.started) / 1000); return n < 60 ? `${n}s` : `${Math.floor(n / 60)}m ${n % 60}s`; };
+    const rows = shown.slice(0, 12).map((t) => {
+      const out = h("pre", { class: "lx-task-out", hidden: true });
+      const row = h("div", { class: `lx-task ${t.status}` },
+        h("button", { type: "button", class: "lx-task-n", title: t.hasOutput ? "Show its output" : t.summary || "", onclick: async () => {
+          if (!t.hasOutput) return;
+          out.hidden = !out.hidden; if (out.hidden) return;
+          out.textContent = "…"; out.textContent = (await fetch(`/api/latex/${this.pid}/taskout?task=${encodeURIComponent(t.id)}`, { credentials: "same-origin" }).then((r) => r.text()).catch(() => "")) || "(no output)";
+          out.scrollTop = out.scrollHeight;
+        } }, t.status === "running" ? h("span", { class: "lx-spin" }) : ic(t.status === "completed" ? "check" : "x", 11), h("span", { text: t.description || (t.agent ? `Subagent: ${t.agent}` : "Background task") })),
+        h("span", { class: "lx-task-s", text: t.status === "running" ? secs(t) : `${t.status} · ${secs(t)}` }),
+        t.status === "running" ? h("button", { type: "button", class: "btn small", text: "Stop", onclick: () => lapi(this.pid, "stoptask", { method: "POST", body: { task: t.id } }).catch((e) => C.toast(e.message)) }) : null);
+      return h("div", {}, row, out);
+    });
+    this.tasksEl.replaceChildren(h("div", { class: "lx-tasks-h" }, ic("task", 12), h("span", { text: running.length ? `${running.length} running in the background` : "Background tasks" }), h("span", { class: "lx-grow" }),
+      all.length > running.length ? h("button", { type: "button", class: "lx-link", text: this.tasksAll ? "Running only" : `All (${all.length})`, onclick: () => { this.tasksAll = !this.tasksAll; this.drawTasks(); } }) : null), ...rows);
+  }
+  // ---- how full the conversation is ----
+  async loadContext() {
+    const c = (await lapi(this.pid, "context").catch(() => null))?.context;
+    this.ctxMeter.hidden = !c;
+    if (!c) return;
+    const k = (n) => (n >= 1000 ? `${Math.round(n / 1000)}k` : String(n));
+    this.ctxMeter.textContent = `${c.pct}% context`;
+    this.ctxMeter.title = `This conversation uses ${k(c.used)} of ${k(c.max)} tokens. Older messages are summarized when it fills up.`;
+    this.ctxMeter.classList.toggle("high", c.pct >= 75);
+  }
+  // ---- edit a message: the conversation goes back to before it ----
+  async editMessage(uuid, text) {
+    if (this.chatRunning) return C.toast("Wait for the assistant to finish (or stop it) first.");
+    if (!confirm("Edit this message? The conversation goes back to just before it, and you can change and resend it. Changes it made to files stay: undo those with Reject or History.")) return;
+    try { await lapi(this.pid, "rewind", { method: "POST", body: { uuid } }); } catch (e) { return C.toast(e.message); }
+    this.input.value = text; this.input.dispatchEvent(new Event("input")); this.input.focus();
   }
   async stopClaude() { await lapi(this.pid, "interrupt", { method: "POST" }).catch(() => {}); }
   // Quick fixes use Haiku when Claude is the provider in use, otherwise the model you picked.
@@ -1681,6 +1796,7 @@ class Workspace {
     await lapi(this.pid, "newchat", { method: "POST" }).catch(() => {});
     this.proj.sessionId = null;
     this.thread.replaceChildren(); this.showThread(false); this.showBtn.hidden = true; this.setRunning(false);
+    this.planItems = []; this.planEl = null; this.queue = []; this.drawQueue(); this.suggestion = null; this.drawSuggestion(); this.tasks = []; this.drawTasks(); this.ctxMeter.hidden = true;
   }
   showThread(on) {
     this.threadBox.hidden = !on;
@@ -1723,8 +1839,13 @@ class Workspace {
     try { d = await lapi(this.pid, "chat?limit=60"); } catch { return; }
     if (this.disposed) return;
     this.thread.replaceChildren();
-    this.lastSeq = 0;
+    this.lastSeq = 0; this.planItems = []; this.planEl = null;
     for (const e of d.events || []) this.chatEvent(e, true);
+    if (!(d.live && (d.live.status === "running" || d.live.status === "starting"))) this.foldSteps();
+    this.queue = d.live?.queue || []; this.drawQueue();
+    this.suggestion = d.live?.suggestion || null; this.drawSuggestion();
+    this.tasks = d.live?.tasks || []; this.drawTasks();
+    this.loadContext();
     this.showBtn.hidden = !this.thread.childElementCount || !this.threadBox.hidden;
     const running = d.live && (d.live.status === "running" || d.live.status === "starting");
     if (running) this.setRunning(true, Date.now()); else this.endTurn();
@@ -1750,13 +1871,18 @@ class Workspace {
         const isFix = /^Request: (Fix (these LaTeX compile errors|this LaTeX compile error)|Auto-fix after a save|Go ahead and fix these)/m.test(text);
         const shown = isFix ? (req ? req[1].split("\n")[0].replace(/:$/, "") : "Fix errors") : req ? req[1] : text;
         this.endTurn(); // the turn before this message is over
+        this.foldSteps();
+        this.planEl = null; // a plan made in this turn gets its own card
+        const edit = e.uuid && !isFix ? h("button", { type: "button", class: "lx-ma-btn", title: "Edit and resend", "aria-label": "Edit and resend", onclick: (ev) => { ev.stopPropagation(); this.editMessage(e.uuid, shown); } }, ic("edit", 14)) : null;
         this.thread.append(h("div", { class: "lx-msg you" }, sel ? h("div", { class: "lx-msg-ctx" }, ic("tex", 12), `${baseName(sel[1])} · lines ${sel[2]}–${sel[3]}`) : null, h("div", { class: "lx-msg-t", text: shown.slice(0, 2000) }),
-          msgActs(e.t, () => shown, "you")));
+          e.files?.length ? h("div", { class: "lx-msg-files" }, ...e.files.map((f) => h("span", { class: "lx-att" }, ic("attach", 11), f))) : null,
+          msgActs(e.t, () => shown, "you", edit ? [edit] : [])));
         if (!history) this.turnTouched = false;
         break;
       }
       case "text": {
         this.dropDraft();
+        this.foldSteps();
         if (this.fixTurn && !history) this.fixReply = e.text;
         const raw = String(e.text).replace(/^\s*NEEDS INPUT:\s*/i, ""), el = C.renderMarkdown(raw, "lx-msg claude md");
         el._raw = raw; if (typeof e.t === "number") el.dataset.t = e.t;
@@ -1766,14 +1892,26 @@ class Workspace {
       case "tool": {
         if (e.parent) break;
         this.dropDraft();
+        if (e.plan || /^Task(List|Get)$/.test(e.name)) { if (e.plan) this.applyPlan(e.plan); break; } // the to-do card shows these
         const label = e.label || e.summary?.split("\n")[0] || e.name;
         const edit = /^(Edit|Write|MultiEdit|NotebookEdit)$/.test(e.name);
         if ((edit || e.name === "Bash") && !history) this.turnTouched = true; // shell commands edit files too (sed, scripts)
-        const last = this.thread.lastElementChild;
-        const row = h("div", { class: `lx-step${edit ? " edit" : ""}` }, ic(edit ? "edit" : "check", 12), h("span", { text: `${e.name === "Bash" ? "Ran" : edit ? "Edited" : e.name} ${String(label || "").replace(/^(Ran|Edited|Read)\s+/, "")}`.slice(0, 140) }));
-        if (last?.classList.contains("lx-steps")) last.append(row); else this.thread.append(h("div", { class: "lx-steps" }, row));
+        const row = h("div", { class: `lx-step${edit ? " edit" : ""}`, title: e.summary || "" }, ic(edit ? "edit" : "check", 12), h("span", { text: `${e.name === "Bash" ? "Ran" : edit ? "Edited" : e.name} ${String(label || "").replace(/^(Ran|Edited|Read)\s+/, "")}`.slice(0, 140) }));
+        this.addStep(row, stepKind(e.name));
         break;
       }
+      case "tool_result": if (e.plan) this.applyPlan(e.plan); return;
+      case "thinking": {
+        this.dropDraft();
+        const body = h("div", { class: "lx-think-t", hidden: true, text: e.text });
+        const row = h("div", { class: "lx-step think", title: "Show what the assistant was thinking", onclick: () => { body.hidden = !body.hidden; row.classList.toggle("open", !body.hidden); } },
+          ic("think", 12), h("span", { text: "Thought" }));
+        this.addStep(h("div", { class: "lx-think" }, row, body), null);
+        break;
+      }
+      case "queue": this.queue = e.items || []; this.drawQueue(); return;
+      case "suggestion": this.suggestion = e.text || null; this.drawSuggestion(); return;
+      case "tasks": this.tasks = e.tasks || []; this.drawTasks(); return;
       case "draft": {
         if (e.reset || !this.draftEl) { this.dropDraft(); this.draftText = ""; this.draftEl = h("div", { class: "lx-msg claude md draft" }); this.thread.append(this.draftEl); }
         this.draftText += e.text || "";
@@ -1783,7 +1921,7 @@ class Workspace {
       case "activity": this.activity = e; if (this.chatRunning) this.drawAct(); return;
       case "status": {
         const on = e.status === "running" || e.status === "starting";
-        if (!history) { if (on && !this.chatRunning) this.setRunning(true, Date.now()); else if (!on && this.chatRunning) { this.dropDraft(); this.setRunning(false); C.loadUsage(true); this.endTurn(); } }
+        if (!history) { if (on && !this.chatRunning) this.setRunning(true, Date.now()); else if (!on && this.chatRunning) { this.dropDraft(); this.setRunning(false); C.loadUsage(true); this.endTurn(); this.foldSteps(); this.loadContext(); } }
         for (const el of this.thread.querySelectorAll(".lx-pend:not(.done)")) if (!(e.pending || []).some((p) => p.pid === el.dataset.pid)) { el.classList.add("done"); el.querySelector(".lx-pend-acts")?.remove(); }
         return;
       }
@@ -1808,6 +1946,44 @@ class Workspace {
     if (last && !keep) last.after(msgActs(+last.dataset.t || undefined, () => last._raw || last.innerText, "reply"));
   }
   dropDraft() { this.draftEl?.remove(); this.draftEl = null; this.draftText = ""; }
+  // ---- steps: listed while the assistant works, then folded into one summary line ----
+  addStep(row, kind) {
+    let g = this.thread.lastElementChild;
+    if (!g?.classList.contains("lx-steps")) {
+      g = h("div", { class: "lx-steps" }, h("button", { type: "button", class: "lx-steps-h", onclick: () => g.classList.toggle("closed") }, ic("chevR", 12), h("span")));
+      g._n = {};
+      this.thread.append(g);
+    }
+    if (kind) g._n[kind] = (g._n[kind] || 0) + 1;
+    g.append(row);
+    g.querySelector(".lx-steps-h span").textContent = stepSummary(g._n, g.querySelectorAll(".lx-think").length);
+  }
+  foldSteps() { for (const g of this.thread.querySelectorAll(".lx-steps:not(.folded)")) g.classList.add("folded", "closed"); }
+  // ---- the assistant's to-do list ----
+  applyPlan(p) {
+    let items = this.planItems || [];
+    if (p.items) items = p.items.map((t, i) => ({ ...t, id: t.id || String(i + 1) }));
+    if (p.add) { const n = items.reduce((m, t) => Math.max(m, Number(t.id) || 0), 0) + 1; items = [...items, { ...p.add, id: String(n) }]; }
+    if (p.bind) { const t = items.find((x) => x.tool === p.bind.tool); if (t) t.id = p.bind.id; }
+    if (p.update) {
+      const t = items.find((x) => x.id === p.update.id);
+      if (t && p.update.status === "deleted") items = items.filter((x) => x !== t);
+      else if (t) { for (const k of ["status", "content", "active"]) if (p.update[k]) t[k] = p.update[k]; t.changed = Date.now(); }
+    }
+    this.planItems = items;
+    this.drawPlan();
+  }
+  drawPlan() {
+    const items = this.planItems || [];
+    if (!items.length) { this.planEl?.remove(); this.planEl = null; return; }
+    const rows = items.map((t) => h("div", { class: `lx-plan-i ${t.status || "pending"}${t.changed && Date.now() - t.changed < 1500 ? " flash" : ""}` },
+      h("span", { class: "lx-plan-dot" }, t.status === "completed" ? ic("check", 10) : t.status === "in_progress" ? "⋯" : ""),
+      h("span", { class: "lx-plan-tx", text: t.status === "in_progress" && t.active ? t.active : t.content })));
+    const done = items.filter((t) => t.status === "completed").length;
+    const card = h("div", { class: "lx-plan" }, h("div", { class: "lx-plan-h" }, h("span", { text: "Plan" }), h("span", { class: "lx-plan-n", text: `${done} of ${items.length} done` })), ...rows);
+    if (this.planEl?.isConnected) this.planEl.replaceWith(card); else { this.foldSteps(); this.thread.append(card); }
+    this.planEl = card;
+  }
   pendingCard(p) {
     const ans = async (body) => { el.querySelectorAll("button").forEach((b) => (b.disabled = true)); try { await lapi(this.pid, "answer", { method: "POST", body: { pid: p.pid, ...body } }); } catch (ex) { C.toast(ex.message); el.querySelectorAll("button").forEach((b) => (b.disabled = false)); } };
     let body;
@@ -1843,6 +2019,8 @@ class Workspace {
     if (mod && e.key.toLowerCase() === "s") { e.preventDefault(); if (!this.cm.hasFocus) this.saveNow("user"); }
     else if (mod && e.key === "Enter" && !this.cm.hasFocus && !e.target.closest?.(".lx-ask")) { e.preventDefault(); this.saveNow("compile"); }
     else if (mod && e.key.toLowerCase() === "k" && !this.cm.hasFocus) { e.preventDefault(); this.focusAsk(); }
+    // Esc stops the assistant (outside the editor and text boxes, where Esc has its own uses)
+    else if (e.key === "Escape" && this.chatRunning && !this.cm.hasFocus && !e.target.closest?.("input, textarea, select, dialog, .modal") && !e.defaultPrevented) { e.preventDefault(); this.stopClaude(); }
   }
 }
 

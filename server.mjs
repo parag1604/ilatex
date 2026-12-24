@@ -31,6 +31,11 @@ const agent = new Agent({ cfg, home: DATA, log });
 // The assistant's edits become reviews (proposals you accept or reject), offered once its whole
 // turn is over: the project's .tex/.bib files are remembered when you ask, and compared at the end.
 const turns = new Set();
+// A queued request starts once the turn before it is over: it gets its own snapshot and review.
+agent.beforeQueued = (pid, label) => {
+  try { latex.snapshot(pid, { kind: "claude", label: `Before the assistant: ${String(label).replace(/\s+/g, " ").slice(0, 120)}` }); } catch (e) { log(`snapshot failed: ${e.message}`); }
+  try { latex.reviewArm(pid); } catch (e) { log(`review arm failed: ${e.message}`); }
+};
 agent.onStatus = (pid, status) => {
   if (status === "running" || status === "starting") { turns.add(pid); return; }
   if (!turns.has(pid)) return;
@@ -227,6 +232,8 @@ async function handle(req, res) {
       return;
     }
     if (act === "chat") { latex.get(lid); return send(res, 200, agent.history(lid, Number(q("limit")) || 60)); }
+    if (act === "context") { latex.get(lid); return send(res, 200, { context: await agent.context(lid) }); }
+    if (act === "taskout") { latex.get(lid); return send(res, 200, agent.taskOutput(lid, q("task")), { "Content-Type": "text/plain; charset=utf-8" }); }
     if (act === "chatstream") {
       latex.get(lid);
       const stream = sse(res);
@@ -238,7 +245,7 @@ async function handle(req, res) {
   }
   if (req.method === "DELETE" && !act) { agent.clear(lid); latex.forget(lid); return send(res, 200, { ok: true }); }
   if (req.method !== "POST") return send(res, 405, { error: "Method not allowed" });
-  const b = await readJson(req, act === "save" ? 10 << 20 : act === "upload" ? 36 << 20 : undefined);
+  const b = await readJson(req, act === "save" ? 10 << 20 : act === "upload" || act === "ask" ? 36 << 20 : undefined);
   switch (act) {
     case "settings": return send(res, 200, { project: latex.update(lid, b) });
     case "save": return send(res, 200, latex.write(lid, String(b.path || ""), b.text, b.base));
@@ -254,16 +261,23 @@ async function handle(req, res) {
     case "ask": {
       const proj = latex.get(lid);
       if (!String(b.text || "").trim()) return send(res, 400, { error: "Say what to change" });
-      try { latex.snapshot(lid, { kind: "claude", label: `Before the assistant: ${String(b.label || b.text).replace(/\s+/g, " ").slice(0, 120)}` }); } catch (e) { log(`snapshot failed: ${e.message}`); }
+      const busy = agent.busy(lid), shown = String(b.label || b.text);
+      // A request sent while the assistant works waits for the turn to end (agent.beforeQueued then
+      // takes its snapshot); "now" puts it into the running turn, whose snapshot covers it.
+      if (!busy) try { latex.snapshot(lid, { kind: "claude", label: `Before the assistant: ${shown.replace(/\s+/g, " ").slice(0, 120)}` }); } catch (e) { log(`snapshot failed: ${e.message}`); }
       const prompt = latex.prompt(lid, { text: String(b.text).slice(0, 20000), file: b.file, line: b.line, selection: b.selection, from: b.from, to: b.to });
-      if (!agent.busy(lid)) { try { latex.reviewArm(lid); } catch (e) { log(`review arm failed: ${e.message}`); } }
-      const sid = await agent.ask(lid, { cwd: proj.dir, prompt, model: b.model, effort: b.effort, sessionId: proj.sessionId });
+      const att = agent.attachments(b.attachments, path.join(latex.outDir(proj), "attachments"));
+      if (!busy) { try { latex.reviewArm(lid); } catch (e) { log(`review arm failed: ${e.message}`); } }
+      const sid = await agent.ask(lid, { cwd: proj.dir, prompt, model: b.model, effort: b.effort, sessionId: proj.sessionId, att, shown, now: b.now === true });
       if (sid && sid !== proj.sessionId) latex.update(lid, { sessionId: sid });
       return send(res, 200, { sessionId: sid });
     }
     case "interrupt": return send(res, 200, { ok: await agent.interrupt(lid) });
     case "answer": agent.answer(lid, String(b.pid || ""), b); return send(res, 200, { ok: true });
     case "newchat": agent.clear(lid); latex.update(lid, { sessionId: null }); return send(res, 200, { ok: true });
+    case "queue": if (b.drop) agent.dropQueued(lid, String(b.qid || "")); else agent.sendQueuedNow(lid, String(b.qid || "")); return send(res, 200, { ok: true });
+    case "stoptask": await agent.stopTask(lid, String(b.task || "")); return send(res, 200, { ok: true });
+    case "rewind": { const proj = latex.get(lid); const r = await agent.rewind(lid, String(b.uuid || ""), proj.sessionId); if (r.fresh) latex.update(lid, { sessionId: null }); return send(res, 200, r); }
   }
   return send(res, 404, { error: "Not found" });
 }

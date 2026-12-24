@@ -38,6 +38,11 @@ llama.cpp…), and with anything that speaks the Anthropic or OpenAI API.
 - A dot in the file tree marks files with changes waiting for review; counters show how many are above and below.
 - **Auto-fix**: when a save leaves compile errors, the assistant can try a quick fix. If the cause isn't obvious, it asks first.
 - Live activity (reading, editing, thinking), streamed replies, permission prompts and questions answered inline.
+- The assistant's to-do list as a checklist that updates as it works; its thinking as readable "Thought" steps; finished steps folded into one line ("Read 2 files, edited 1 file").
+- Attach files or pictures to a request (paperclip, paste or drop). They are saved outside the project, and pictures are shown to the model.
+- Messages sent while the assistant works wait above the box (**Send now** puts one into the running turn, `Ctrl/⌘ Enter` does that directly); `Esc` stops it.
+- A suggested next request after each turn (`Tab` takes it), background commands and subagents with their output and a Stop button, and how full the conversation's context is.
+- Edit a message you sent: the conversation goes back to before it so you can change and resend it (file changes stay; undo them with Reject or History).
 - Pick the model and effort per request: Claude models, local models, or both.
 
 **History**
