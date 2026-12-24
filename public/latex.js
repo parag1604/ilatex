@@ -1222,7 +1222,9 @@ class Workspace {
     this.setStatus(errs ? "error" : "ok", errs ? `${errs} error${errs > 1 ? "s" : ""}` : this.compiledText());
     this.updateIssues(); this.applyDiagnostics();
     if (r.tail && !this.issues.length) this.issues = [{ level: "error", msg: "LaTeX stopped without a readable error. See the raw log." }];
-    if (r.pdf && r.fresh) await this.loadPdf();
+    // Reload when the PDF on disk isn't the one shown, not only when this compile wrote it: the
+    // assistant may have built it already, and then latexmk has nothing left to do.
+    if (r.pdf && (r.fresh || r.pdfAt !== this.pdfAt)) await this.loadPdf();
     else if (!r.pdf) this.showPdfEmpty(errs ? "No PDF yet: fix the errors to build it." : "No PDF was produced. Open the logs to see why.");
     if (errs && !this.logEl.hidden) this.drawLog();
     this.afterCompile(trigger, this.issues.filter((i) => i.level === "error"));
@@ -1409,6 +1411,7 @@ class Workspace {
     const res = await fetch(`/api/latex/${this.pid}/pdf?t=${Date.now()}`, { credentials: "same-origin" });
     if (!res.ok) { if (!this.pdfDoc) this.showPdfEmpty(this.info.available ? "Compile to see the PDF." : "LaTeX isn't installed on this computer."); return; }
     const data = new Uint8Array(await res.arrayBuffer());
+    this.pdfAt = Number(res.headers.get("x-pdf-at")) || 0; // which build is shown
     const task = pdfjs.getDocument({ data, isEvalSupported: false });
     const doc = await task.promise;
     if (this.disposed) return task.destroy();
@@ -1743,7 +1746,7 @@ class Workspace {
         this.dropDraft();
         const label = e.label || e.summary?.split("\n")[0] || e.name;
         const edit = /^(Edit|Write|MultiEdit|NotebookEdit)$/.test(e.name);
-        if (edit && !history) this.turnTouched = true;
+        if ((edit || e.name === "Bash") && !history) this.turnTouched = true; // shell commands edit files too (sed, scripts)
         const last = this.thread.lastElementChild;
         const row = h("div", { class: `lx-step${edit ? " edit" : ""}` }, ic(edit ? "edit" : "check", 12), h("span", { text: `${e.name === "Bash" ? "Ran" : edit ? "Edited" : e.name} ${String(label || "").replace(/^(Ran|Edited|Read)\s+/, "")}`.slice(0, 140) }));
         if (last?.classList.contains("lx-steps")) last.append(row); else this.thread.append(h("div", { class: "lx-steps" }, row));

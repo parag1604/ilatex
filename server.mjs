@@ -212,7 +212,7 @@ async function handle(req, res) {
       const name = (q("name") || "document").replace(/[^\w.+-]+/g, "_").slice(0, 120) || "document";
       return send(res, 200, await latex.pdfRange(lid, q("from"), q("to") || q("from")), { "Content-Type": "application/pdf", "Content-Disposition": `attachment; filename="${name}.pdf"` });
     }
-    if (act === "pdf") return send(res, 200, fs.readFileSync(latex.pdf(lid)), { "Content-Type": "application/pdf" });
+    if (act === "pdf") { const f = latex.pdf(lid); return send(res, 200, fs.readFileSync(f), { "Content-Type": "application/pdf", "X-Pdf-At": String(Math.floor(fs.statSync(f).mtimeMs)) }); }
     if (act === "log") return send(res, 200, latex.logText(lid), { "Content-Type": "text/plain; charset=utf-8" });
     if (act === "review") return send(res, 200, url.searchParams.has("path") ? { base: latex.reviewBase(lid, q("path")) } : { paths: latex.reviewList(lid) });
     if (act === "history") return send(res, 200, url.searchParams.has("snap") ? { text: latex.snapshotFile(lid, q("snap"), q("path")) } : { versions: latex.historyList(lid) });
