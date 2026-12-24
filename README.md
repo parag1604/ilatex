@@ -43,6 +43,7 @@ llama.cpp…), and with anything that speaks the Anthropic or OpenAI API.
 - Messages sent while the assistant works wait above the box (**Send now** puts one into the running turn, `Ctrl/⌘ Enter` does that directly); `Esc` stops it.
 - A suggested next request after each turn (`Tab` takes it), background commands and subagents with their output and a Stop button, and how full the conversation's context is.
 - Edit a message you sent: the conversation goes back to before it so you can change and resend it (file changes stay; undo them with Reject or History).
+- **Compact** replaces a long conversation with a short summary; **New** deletes it (after asking) and starts a fresh one.
 - Pick the model and effort per request: Claude models, local models, or both.
 
 **History**

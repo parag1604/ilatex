@@ -50,3 +50,23 @@ test("models list endpoint models with their effort levels", async () => {
   assert.deepEqual(ms[0].supportedEffortLevels, ["low", "medium"]);
   assert.equal(ms[1].supportsEffort, false);
 });
+
+test("a new conversation deletes only this conversation's transcript", async () => {
+  const dir = path.join(home, "endpoint-claude", "projects", "-p"), mine = "11111111-1111-4111-8111-111111111111", other = "22222222-2222-4222-8222-222222222222";
+  for (const id of [mine, other]) { fs.mkdirSync(path.join(dir, id), { recursive: true }); fs.writeFileSync(path.join(dir, `${id}.jsonl`), "{}\n"); }
+  agent.load("aaaaaaaaaaaa").events.push({ kind: "user", text: "hi", seq: 1 });
+  await agent.reset("aaaaaaaaaaaa", mine);
+  assert.deepEqual(fs.readdirSync(dir).sort(), [other, `${other}.jsonl`]);
+  assert.equal(agent.load("aaaaaaaaaaaa").events.length, 0);
+  for (const bad of [null, undefined, "", "..", "../-p", "*"]) await agent.reset("aaaaaaaaaaaa", bad); // nothing to delete
+  assert.deepEqual(fs.readdirSync(dir).sort(), [other, `${other}.jsonl`]);
+});
+
+test("compacting needs a conversation, and is refused once one is gone", async () => {
+  await assert.rejects(agent.compact("bbbbbbbbbbbb", { cwd: home, model: "box/qwen", sessionId: null }), /no conversation to compact/);
+});
+
+test("a message from before a compaction can't be edited", async () => {
+  agent.load("cccccccccccc").events.push({ kind: "user", text: "hi", uuid: "u1", seq: 1 }, { kind: "compacted", seq: 2 });
+  await assert.rejects(agent.rewind("cccccccccccc", "u1", null), /compacted after that message/);
+});

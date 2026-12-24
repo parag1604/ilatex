@@ -6,7 +6,7 @@ import { EditorState, EditorSelection, Compartment, StateField, StateEffect, Ran
 import { defaultKeymap, history, historyKeymap, indentWithTab, undo, indentMore, indentLess } from "/vendor/m/@codemirror/commands";
 import { StreamLanguage, syntaxHighlighting, HighlightStyle, bracketMatching, foldGutter, indentOnInput, foldKeymap, indentUnit } from "/vendor/m/@codemirror/language";
 import { searchKeymap, highlightSelectionMatches } from "/vendor/m/@codemirror/search";
-import { autocompletion, closeBrackets, closeBracketsKeymap, completionKeymap } from "/vendor/m/@codemirror/autocomplete";
+import { autocompletion, startCompletion, pickedCompletion, closeBrackets, closeBracketsKeymap, completionKeymap } from "/vendor/m/@codemirror/autocomplete";
 import { lintGutter, setDiagnostics } from "/vendor/m/@codemirror/lint";
 import { stex } from "/vendor/m/@codemirror/legacy-modes/mode/stex";
 import { tags as t } from "/vendor/m/@lezer/highlight";
@@ -40,7 +40,7 @@ const I = {
   edit: "M12 20h9 M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z",
   attach: "M21.4 11.1l-9.2 9.2a6 6 0 0 1-8.5-8.5l9.2-9.2a4 4 0 0 1 5.7 5.7l-9.2 9.2a2 2 0 0 1-2.8-2.8l8.5-8.5",
   think: "M9 18h6 M10 21h4 M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2.1h5c0-.9.4-1.6 1-2.1A6 6 0 0 0 12 3z",
-  task: "M4 17l6-6-6-6 M12 19h8", star: "M12 3l2.8 5.7 6.2.9-4.5 4.4 1 6.2L12 17.3 6.5 20.2l1-6.2L3 9.6l6.2-.9z",
+  task: "M4 17l6-6-6-6 M12 19h8", compact: "M4 12h16 M12 3v5 M9 6l3 3 3-3 M12 21v-5 M9 18l3-3 3 3", star: "M12 3l2.8 5.7 6.2.9-4.5 4.4 1 6.2L12 17.3 6.5 20.2l1-6.2L3 9.6l6.2-.9z",
   chat: "M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z", collapse: "M6 9l6 6 6-6", expand: "M18 15l-6-6-6 6",
   moon: "M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z", sun: "M12 4V2 M12 22v-2 M4.9 4.9L3.5 3.5 M20.5 20.5l-1.4-1.4 M4 12H2 M22 12h-2 M4.9 19.1l-1.4 1.4 M20.5 3.5l-1.4 1.4 M12 7a5 5 0 1 0 0 10 5 5 0 0 0 0-10z",
   sidebar: "M3 5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z M9 3v18",
@@ -81,6 +81,13 @@ function msgActs(t, text, cls, extra = []) {
   // the desktop app's order: on your messages the time comes first, on replies the buttons do
   return h("div", { class: `lx-ma ${cls}` }, ...(cls === "you" ? [time, ...extra, copy] : [copy, ...extra, time]));
 }
+// Insert a command with the cursor in its first {}; \ref{} and \cite{} then offer their keys.
+const applyCmd = (text) => (view, completion, from, to) => {
+  const i = text.indexOf("{}"), at = from + (i < 0 ? text.length : i + 1);
+  if (view.state.sliceDoc(to, to + 1) === "{") text = text.replace(/(\{\})+$/, ""); // already has its arguments
+  view.dispatch({ changes: { from, to, insert: text }, selection: { anchor: Math.min(at, from + text.length) }, annotations: pickedCompletion.of(completion), userEvent: "input.complete", scrollIntoView: true });
+  if (i >= 0 && text.includes("{}") && /ref|cite|begin|end/i.test(text)) startCompletion(view);
+};
 // Steps folded into one line, like the desktop app: "Read 3 files, edited 1 file, ran 2 commands".
 function stepKind(name) {
   if (/^(Read)$/.test(name)) return "read";
@@ -439,7 +446,7 @@ async function openProject(pid) {
 class Workspace {
   constructor(proj, info) {
     Object.assign(this, { proj, info, pid: proj.id, docs: new Map(), current: null, tree: [], open: new Set(JSON.parse(localStorage.getItem(`ilx-open-${proj.id}`) || "[]")),
-      autoCompile: localStorage.getItem("ilx-auto") !== "0", issues: [], compiling: false, lastCompile: null, disposed: false, ownSaves: new Map(), labels: new Set(), bibKeys: new Set() });
+      autoCompile: localStorage.getItem("ilx-auto") !== "0", issues: [], compiling: false, lastCompile: null, disposed: false, ownSaves: new Map() });
     this.build();
     this.loadTree().then(() => this.openFile(localStorage.getItem(`ilx-file-${proj.id}`) || proj.main, { silent: true }).catch(() => this.openFile(proj.main)));
     this.reviewPaths = new Set();
@@ -700,31 +707,46 @@ class Workspace {
     if (u.selectionSet || u.docChanged || u.geometryChanged) { this.placeAskFloat(); if (u.selectionSet) this.updateSelectionChip(); }
   }
   complete(ctx) {
-    const ref = ctx.matchBefore(/\\(?:ref|eqref|autoref|cref|Cref|pageref)\{[^}]*/);
-    if (ref) { const from = ref.from + ref.text.indexOf("{") + 1; return { from, options: [...this.collectLabels()].map((l) => ({ label: l, type: "variable" })), validFor: /^[^}]*$/ }; }
-    const cite = ctx.matchBefore(/\\(?:cite|citep|citet|parencite|textcite|autocite|nocite)(?:\[[^\]]*\])*\{[^}]*/);
-    if (cite) { const from = Math.max(ref?.from || 0, cite.from + cite.text.lastIndexOf("{") + 1, cite.from + cite.text.lastIndexOf(",") + 1); return { from, options: [...this.bibKeys].map((k) => ({ label: k, type: "constant" })), validFor: /^[^},]*$/ }; }
+    const sy = this.symbols || {}, before = ctx.state.doc.sliceString(Math.max(0, ctx.pos - 2000), ctx.pos);
+    // inside \cref{…}, \citep[..]{…}: any command named like a reference or citation, so your own too;
+    // in a list (\cref{a,b}) only the key being typed is replaced
+    const key = before.match(/\\([a-zA-Z]+)\*?\s*(?:\[[^\]]*\]\s*)*\{([^{}\\%]*)$/);
+    const isRef = key && /ref(?:s|range)?$/i.test(key[1]) && key[1] !== "href", isCite = key && /cite/i.test(key[1]);
+    if (isRef || isCite) {
+      const from = ctx.pos - key[2].match(/[^,\s]*$/)[0].length;
+      const options = isRef ? [...this.collectLabels()].map(([label, file]) => ({ label, type: "variable", detail: file && file !== this.current ? baseName(file) : undefined }))
+        : (sy.cites || []).map((c) => ({ label: c.key, type: "constant", detail: c.by || undefined, info: c.title || undefined }));
+      return { from, options, validFor: /^[^{},\s]*$/ };
+    }
     const env = ctx.matchBefore(/\\(?:begin|end)\{[a-zA-Z*]*/);
-    if (env) return { from: env.from + env.text.indexOf("{") + 1, options: ENVS.map((e) => ({ label: e, type: "type" })), validFor: /^[a-zA-Z*]*$/ };
+    if (env) return { from: env.from + env.text.indexOf("{") + 1, options: [...new Set([...(sy.envs || []), ...ENVS])].map((e) => ({ label: e, type: "type" })), validFor: /^[a-zA-Z*]*$/ };
     const cmd = ctx.matchBefore(/\\[a-zA-Z]*/);
     if (!cmd || (cmd.from === cmd.to && !ctx.explicit)) return null;
-    return { from: cmd.from, options: CMDS.map(([label, apply, info]) => ({ label, apply, detail: info, type: "keyword" })), validFor: /^\\[a-zA-Z]*$/ };
+    // your own macros first, then the usual commands, then what local class and package files define
+    const own = new Map((sy.macros || []).map((m) => [`\\${m.name}`, m]));
+    const options = [...own].map(([label, m]) => ({ label, apply: applyCmd(label + "{}".repeat(m.args)), detail: m.body || undefined, type: "keyword", boost: !m.pkg ? 20 : m.file.includes("/") ? -20 : 10 }));
+    for (const [label, apply, info] of CMDS) if (!own.has(label)) options.push({ label, apply: applyCmd(apply), detail: info, type: "keyword" });
+    return { from: cmd.from, options, validFor: /^\\[a-zA-Z]*$/ };
   }
+  // label -> file: the document's, plus those just typed in the open file
   collectLabels() {
-    const set = new Set(this.labels);
-    for (const [, d] of this.docs) for (const m of (d.state?.doc.toString() || "").matchAll(/\\label\{([^}]+)\}/g)) set.add(m[1]);
-    if (this.current) for (const m of this.cm.state.doc.toString().matchAll(/\\label\{([^}]+)\}/g)) set.add(m[1]);
-    return set;
+    const map = new Map((this.symbols?.labels || []).filter((l) => l.file !== this.current).map((l) => [l.label, l.file]));
+    if (this.current) for (const m of this.cm.state.doc.toString().matchAll(/\\label\{([^{}#\\]+)\}/g)) map.set(m[1].trim(), this.current);
+    return map;
+  }
+  // The project's macros, labels and citation keys, read again shortly after files change.
+  loadSymbols(wait = 0) {
+    clearTimeout(this.symTimer);
+    this.symTimer = setTimeout(async () => {
+      try { const r = await lapi(this.pid, `symbols?file=${encodeURIComponent(this.current || "")}`); if (!this.disposed) this.symbols = r; } catch {}
+    }, wait);
   }
 
   // ---------- files ----------
   async loadTree() {
     try { const r = await lapi(this.pid, "tree"); this.tree = r.files; this.proj.main = r.main; } catch (e) { C.toast(e.message); return; }
     this.drawTree();
-    // citation keys from the .bib files, for completion
-    for (const f of this.tree.filter((x) => /\.bib$/i.test(x.path)).slice(0, 8)) {
-      lapi(this.pid, `file?path=${encodeURIComponent(f.path)}`).then((r) => { for (const m of (r.text || "").matchAll(/@\w+\s*\{\s*([^,\s]+)\s*,/g)) this.bibKeys.add(m[1]); }).catch(() => {});
-    }
+    this.loadSymbols();
   }
   drawTree() {
     const byParent = new Map();
@@ -892,6 +914,7 @@ class Workspace {
     if (path === this.current) this.setSave("saving");
     try {
       this.ownSaves.set(path, Date.now());
+      d.sending = text;
       const r = await lapi(this.pid, "save", { method: "POST", body: { path, text, base: force ? null : d.hash } });
       if (r.conflict) { d.diskText = r.text; d.diskHash = r.hash; if (path === this.current) { this.setSave("conflict"); this.showConflict(path, d); } return false; }
       d.hash = r.hash;
@@ -899,6 +922,7 @@ class Workspace {
       if (path === this.current) this.setSave(d.dirty ? "edited" : "saved");
       return true;
     } catch (e) { if (path === this.current) this.setSave("error"); C.toast(`Couldn't save ${path}: ${e.message}`); return false; }
+    finally { if (d.sending === text) d.sending = null; }
   }
   showConflict(path, d) {
     this.banner.hidden = false;
@@ -933,6 +957,7 @@ class Workspace {
       // time window, since Claude can edit a file a moment after you saved it.
       const foreign = e.paths;
       if (foreign.some((p) => !this.tree.some((f) => f.path === p))) { clearTimeout(this.treeTimer); this.treeTimer = setTimeout(() => this.loadTree(), 300); }
+      if (foreign.some((p) => /\.(tex|bib|sty|cls|ltx)$/i.test(p))) this.loadSymbols(400);
       for (const p of foreign) {
         const d = this.docs.get(p);
         if (d?.kind === "text") this.syncFromDisk(p, d, this.chatRunning).catch(() => {});
@@ -949,6 +974,8 @@ class Workspace {
     if (this.docs.get(p) !== d) return;
     const shown = p === this.current ? this.cm.state.doc.toString() : d.state?.doc.toString();
     if (r.text === shown) { d.hash = r.hash; return; }
+    // Our own save, and you have typed since (or its reply is still on the way): nobody else changed it.
+    if (d.dirty && (r.hash === d.hash || r.text === d.sending)) return;
     if (d.dirty) { d.diskText = r.text; d.diskHash = r.hash; if (p === this.current) { this.setSave("conflict"); this.showConflict(p, d); } return; }
     this.replaceDoc(p, d, r.text, r.hash, byClaude);
     if (p === this.current) this.flashSave(byClaude ? "Edited by the assistant" : "Updated on disk");
@@ -1615,7 +1642,8 @@ class Workspace {
     this.actEl = h("div", { class: "lx-act", hidden: true });
     this.threadBox = h("div", { class: "lx-threadbox", hidden: true },
       h("div", { class: "lx-th-h" }, ic("sparkle", 14), h("span", { text: "Assistant" }), h("span", { class: "lx-grow" }),
-        tbtn("chat", "Start a new conversation", { onclick: () => this.newChat() }),
+        h("button", { type: "button", class: "lx-th-b", title: "Replace the conversation so far with a short summary, to free up context", onclick: () => this.compactChat() }, ic("compact", 13), h("span", { text: "Compact" })),
+        h("button", { type: "button", class: "lx-th-b", title: "Delete this conversation and start a new one", onclick: () => this.newChat() }, ic("plus", 13), h("span", { text: "New" })),
         tbtn("collapse", "Hide", { onclick: () => this.showThread(false) })),
       this.thread, this.tasksEl, this.actEl);
     this.showBtn = h("button", { type: "button", class: "lx-showthread", hidden: true, onclick: () => this.showThread(true) }, ic("expand", 13), h("span", { text: "Show conversation" }));
@@ -1791,9 +1819,15 @@ class Workspace {
   async stopClaude() { await lapi(this.pid, "interrupt", { method: "POST" }).catch(() => {}); }
   // Quick fixes use Haiku when Claude is the provider in use, otherwise the model you picked.
   quickModel() { return C.state.app?.claude !== false && !this.model.value.includes("/") ? "haiku" : this.model.value; }
+  async compactChat() {
+    if (this.chatRunning) return C.toast("Wait for the assistant to finish (or stop it) first.");
+    this.setRunning(true, Date.now());
+    try { await lapi(this.pid, "compact", { method: "POST", body: { model: this.model.value, effort: this.effort.value } }); }
+    catch (e) { this.setRunning(false); C.toast(e.message); }
+  }
   async newChat() {
-    if (this.chatRunning && !confirm("The assistant is still working. Start a new conversation anyway?")) return;
-    await lapi(this.pid, "newchat", { method: "POST" }).catch(() => {});
+    if (!confirm(`${this.chatRunning ? "The assistant is still working and will be stopped.\n\n" : ""}Delete this conversation and start a new one?\n\nIt is deleted for good, and the assistant won't remember it. Your files and their history stay as they are.`)) return;
+    try { await lapi(this.pid, "newchat", { method: "POST" }); } catch (e) { return C.toast(e.message); }
     this.proj.sessionId = null;
     this.thread.replaceChildren(); this.showThread(false); this.showBtn.hidden = true; this.setRunning(false);
     this.planItems = []; this.planEl = null; this.queue = []; this.drawQueue(); this.suggestion = null; this.drawSuggestion(); this.tasks = []; this.drawTasks(); this.ctxMeter.hidden = true;
@@ -1928,6 +1962,13 @@ class Workspace {
       case "pending": if (!history) { this.thread.append(this.pendingCard(e)); this.showThread(true); } break;
       case "answered": { const el = this.thread.querySelector(`.lx-pend[data-pid="${e.pid}"]`); if (el) { el.classList.add("done"); el.querySelector(".lx-pend-acts")?.replaceWith(h("div", { class: "lx-pend-res", text: e.decision === "deny" ? "Denied" : "Allowed" })); } break; }
       case "error": this.thread.append(h("div", { class: "lx-msg err", text: e.text || "Something went wrong" })); break;
+      case "compacted": {
+        const k = (n) => (n >= 1000 ? `${Math.round(n / 1000)}k` : String(n));
+        this.foldSteps();
+        this.thread.querySelectorAll('.lx-msg.you [title="Edit and resend"]').forEach((b) => b.remove()); // can't go back past the summary
+        this.thread.append(h("div", { class: "lx-note", text: `Conversation compacted${e.auto ? " automatically" : ""}${e.pre && e.post ? `: ${k(e.pre)} → ${k(e.post)} tokens` : ""}`, title: "The assistant now works from a summary of everything above." }));
+        break;
+      }
       case "note": this.thread.append(h("div", { class: "lx-note", text: e.text })); break;
       default: return;
     }

@@ -210,6 +210,7 @@ async function handle(req, res) {
   const [, lid, act] = lm;
   const q = (k) => url.searchParams.get(k) || "";
   if (req.method === "GET") {
+    if (act === "symbols") return send(res, 200, latex.symbols(lid, q("file")));
     if (act === "tree") return send(res, 200, latex.tree(lid));
     if (act === "file") return send(res, 200, latex.read(lid, q("path")));
     if (act === "raw") { const f = latex.raw(lid, q("path")); return send(res, 200, fs.readFileSync(f.file), { "Content-Type": f.type, "Content-Security-Policy": "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; sandbox" }); }
@@ -274,7 +275,13 @@ async function handle(req, res) {
     }
     case "interrupt": return send(res, 200, { ok: await agent.interrupt(lid) });
     case "answer": agent.answer(lid, String(b.pid || ""), b); return send(res, 200, { ok: true });
-    case "newchat": agent.clear(lid); latex.update(lid, { sessionId: null }); return send(res, 200, { ok: true });
+    case "newchat": { const proj = latex.get(lid); await agent.reset(lid, proj.sessionId); latex.update(lid, { sessionId: null }); return send(res, 200, { ok: true }); }
+    case "compact": {
+      const proj = latex.get(lid);
+      const sid = await agent.compact(lid, { cwd: proj.dir, model: b.model, effort: b.effort, sessionId: proj.sessionId });
+      if (sid && sid !== proj.sessionId) latex.update(lid, { sessionId: sid });
+      return send(res, 200, { ok: true });
+    }
     case "queue": if (b.drop) agent.dropQueued(lid, String(b.qid || "")); else agent.sendQueuedNow(lid, String(b.qid || "")); return send(res, 200, { ok: true });
     case "stoptask": await agent.stopTask(lid, String(b.task || "")); return send(res, 200, { ok: true });
     case "rewind": { const proj = latex.get(lid); const r = await agent.rewind(lid, String(b.uuid || ""), proj.sessionId); if (r.fresh) latex.update(lid, { sessionId: null }); return send(res, 200, r); }
