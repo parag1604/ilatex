@@ -23,7 +23,7 @@ llama.cpp…), and with anything that speaks the Anthropic or OpenAI API.
 
 **Writing**
 - CodeMirror 6 editor with LaTeX highlighting, autocomplete for commands, environments, `\ref` labels and `\cite` keys, bracket matching, folding, search and replace, and shortcuts for bold, italics, comments and more.
-- File tree with upload, rename, delete and folders; an outline of sections; any `.tex` file can be the main file.
+- File tree with upload, download, rename, delete and folders; pictures and PDF figures open as previews; an outline of sections; any `.tex` file can be the main file.
 - Autosave while you type, compile on save (or on demand), with **pdflatex**, **xelatex** or **lualatex** through `latexmk`.
 - Errors and warnings parsed from the log, linked to the right line, shown inline in the editor.
 

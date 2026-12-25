@@ -372,9 +372,19 @@ a.am-item { color: inherit; text-decoration: none; }
 .lx-cm .cm-lintRange-warning { background-image: none; text-decoration: underline wavy var(--warn); text-underline-offset: 3px; }
 .lx-cm .cm-line.lx-flash { animation: lx-flash 1.4s ease-out; }
 @keyframes lx-flash { 0%, 30% { background: color-mix(in srgb, var(--accent) 22%, transparent); } 100% { background: transparent; } }
-.lx-preview { flex: 1; display: grid; place-items: center; overflow: auto; padding: 20px; background: var(--lx-paper); }
-.lx-preview img { max-width: 100%; max-height: 100%; box-shadow: var(--shadow-md); background: #fff; }
-.lx-preview iframe { width: 100%; height: 100%; border: 0; }
+.lx-preview { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--lx-paper); }
+.lx-pv-bar { flex: none; display: flex; align-items: center; gap: 10px; padding: 8px 12px; border-bottom: 1px solid var(--border); font-size: 13px; }
+.lx-pv-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 550; }
+.lx-pv-info { flex: none; color: var(--muted); font-size: 12.5px; }
+.lx-pv-bar .btn, .lx-pv-none .btn { display: inline-flex; align-items: center; gap: 6px; flex: none; }
+.lx-pv-body { flex: 1; min-height: 0; overflow: auto; padding: 20px; display: flex; }
+.lx-pv-body img { margin: auto; min-width: 0; max-width: 100%; max-height: 100%; object-fit: contain; box-shadow: var(--shadow-md); background: #fff; cursor: zoom-in; }
+.lx-pv-body.full img { max-width: none; max-height: none; flex: none; cursor: zoom-out; }
+.lx-pv-body.pages { flex-direction: column; gap: 14px; }
+.lx-pv-body canvas { flex: none; margin: auto; box-shadow: var(--shadow-md); background: #fff; }
+.lx-pv-none { margin: auto; max-width: 100%; display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center; color: var(--text); }
+.lx-pv-none > svg { color: var(--muted); }
+.lx-pv-none .btn { margin-top: 8px; }
 .lx-askfloat { position: absolute; z-index: 5; display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 10px; border: 1px solid var(--border-strong); border-radius: 8px; background: var(--surface); box-shadow: var(--shadow-md); font-size: 12.5px; font-weight: 550; cursor: pointer; color: var(--text); }
 .lx-askfloat .ic { color: var(--accent); }
 .lx-askfloat kbd { font: inherit; font-size: 11px; color: var(--muted); border: 1px solid var(--border); border-radius: 4px; padding: 0 4px; }

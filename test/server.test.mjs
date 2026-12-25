@@ -32,3 +32,21 @@ test("serves the page, guards the API, logs in", async () => {
   const app = await (await fetch(U + "/api/app", { headers: { ...H, cookie } })).json();
   assert.equal(app.claude, false);
 });
+
+test("downloads a project file under its own name, and nothing outside the project", async () => {
+  const dir = path.join(home, "proj"), name = "données \"1\".bin", data = Buffer.from([0, 1, 2, 255]);
+  fs.mkdirSync(dir); fs.writeFileSync(path.join(dir, "main.tex"), "\\documentclass{article}\\begin{document}x\\end{document}");
+  fs.writeFileSync(path.join(dir, name), data); fs.writeFileSync(path.join(dir, "empty.txt"), "");
+  const login = await fetch(U + "/api/login", { method: "POST", headers: H, body: JSON.stringify({ password: "correct horse battery" }) });
+  const cookie = login.headers.get("set-cookie").split(";")[0];
+  const { project } = await (await fetch(U + "/api/latex", { method: "POST", headers: { ...H, cookie }, body: JSON.stringify({ dir }) })).json();
+  const get = (p, extra = "&download=1", headers = { cookie }) => fetch(`${U}/api/latex/${project.id}/raw?path=${encodeURIComponent(p)}${extra}`, { headers });
+  const r = await get(name);
+  assert.equal(r.status, 200);
+  assert.equal(r.headers.get("content-disposition"), `attachment; filename="donn_es _1_.bin"; filename*=UTF-8''donn%C3%A9es%20%221%22.bin`);
+  assert.deepEqual(Buffer.from(await r.arrayBuffer()), data);
+  assert.equal((await get(name, "")).headers.get("content-disposition"), null);
+  assert.equal((await (await get("empty.txt")).arrayBuffer()).byteLength, 0);
+  assert.equal((await get("../config.json")).status, 404);
+  assert.equal((await get(name, "&download=1", {})).status, 401);
+});

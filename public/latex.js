@@ -57,7 +57,8 @@ function ic(name, size = 16) {
 }
 const h = (...a) => C.h(...a);
 const lapi = (pid, p, opts) => C.api(`/api/latex/${pid}${p ? "/" + p : ""}`, opts);
-const fileIcon = (p) => /\.tex$/i.test(p) ? "tex" : /\.bib$/i.test(p) ? "bib" : /\.(png|jpe?g|gif|webp|svg|pdf|eps)$/i.test(p) ? "image" : "file";
+const fileIcon = (p) => /\.tex$/i.test(p) ? "tex" : /\.bib$/i.test(p) ? "bib" : /\.(png|jpe?g|gif|webp|avif|bmp|ico|svg|pdf|eps)$/i.test(p) ? "image" : "file";
+const fmtSize = (n) => n < 1024 ? `${n} B` : n < 1024 ** 2 ? `${(n / 1024).toFixed(n < 10240 ? 1 : 0)} KB` : `${(n / 1024 ** 2).toFixed(1)} MB`;
 const baseName = (p) => p.split("/").pop();
 
 // Chat message times: "2 minutes ago" beside a copy button on hover, the full date on the time.
@@ -776,6 +777,7 @@ class Workspace {
     const menu = h("div", { class: "lx-menu", style: `left:${e.clientX}px;top:${e.clientY}px` },
       !f.dir && /\.tex$/i.test(f.path) && f.path !== this.proj.main ? item("Set as main file", () => this.setMain(f.path)) : null,
       f.dir ? item("New file here", () => this.newEntry(false, f.path)) : null,
+      f.dir ? null : item("Download", () => this.downloadFile(f.path)),
       item("Rename…", () => this.renameEntry(f)),
       item("Delete…", () => this.deleteEntry(f), true));
     document.body.append(menu);
@@ -800,7 +802,13 @@ class Workspace {
       const d = this.docs.get(f.path); if (d) { this.docs.delete(f.path); this.docs.set(r.path, d); }
       if (this.current === f.path) this.current = r.path;
       await this.loadTree(); this.drawCrumb();
+      if (this.current === r.path && d && d.kind !== "text") this.openFile(r.path);
     } catch (e) { C.toast(e.message); }
+  }
+  async downloadFile(path) {
+    if (this.docs.get(path)?.dirty || path === this.current) await this.saveAllNow().catch(() => {}); // include what you just typed
+    const a = h("a", { href: `/api/latex/${this.pid}/raw?download=1&path=${encodeURIComponent(path)}`, download: baseName(path) });
+    document.body.append(a); a.click(); a.remove();
   }
   async deleteEntry(f) {
     if (!confirm(`Delete ${f.path}${f.dir ? " and everything in it" : ""}?\n\nThis removes it from disk and can't be undone here.`)) return;
@@ -816,10 +824,10 @@ class Workspace {
     if (path === this.current && this.docs.get(path)?.kind === "text" && !this.cmHost.hidden) { if (line) this.gotoLine(line, select); else this.cm.focus(); return; } // already open: just move there
     if (this.current && this.current !== path) { const d = this.docs.get(this.current); if (d) d.state = this.cm.state; }
     let d = this.docs.get(path);
-    if (!d) {
+    if (!d || d.kind !== "text") { // pictures and the like are looked up each time: they may have changed
       let r;
       try { r = await lapi(this.pid, `file?path=${encodeURIComponent(path)}`); } catch (e) { if (!silent) C.toast(e.message); throw e; }
-      d = { kind: r.kind, hash: r.hash, dirty: false, state: r.kind === "text" ? EditorState.create({ doc: r.text, extensions: this.extensions }) : null };
+      d = { kind: r.kind, size: r.size, hash: r.hash, dirty: false, state: r.kind === "text" ? EditorState.create({ doc: r.text, extensions: this.extensions }) : null };
       this.docs.set(path, d);
     }
     this.current = path;
@@ -829,9 +837,8 @@ class Workspace {
     this.drawTree(); this.drawCrumb();
     if (d.kind !== "text") {
       this.cmHost.hidden = true; this.preview.hidden = false; this.askFloat.hidden = true;
-      const src = `/api/latex/${this.pid}/raw?path=${encodeURIComponent(path)}&t=${Date.now()}`;
       this.reviewBar.hidden = true;
-      this.preview.replaceChildren(d.kind === "image" ? h("img", { src, alt: path }) : d.kind === "pdf" ? h("iframe", { src, title: path }) : h("div", { class: "lx-empty", text: "This file can't be shown here." }));
+      this.showPreview(path, d);
       this.setSave("");
       this.drawOutline();
       return;
@@ -844,6 +851,48 @@ class Workspace {
     this.drawOutline();
     if (line) this.gotoLine(line, select);
     else this.cm.focus();
+  }
+  // A file the editor can't open as text: a picture or a PDF figure is shown, anything else offers a download.
+  showPreview(path, d) {
+    const src = `/api/latex/${this.pid}/raw?path=${encodeURIComponent(path)}&t=${Date.now()}`;
+    const info = h("span", { class: "lx-pv-info", text: fmtSize(d.size || 0) });
+    const dl = (cls) => h("button", { type: "button", class: `btn small${cls}`, onclick: () => this.downloadFile(path) }, ic("download", 14), "Download");
+    const body = h("div", { class: "lx-pv-body" }), bar = h("div", { class: "lx-pv-bar" }, h("span", { class: "lx-pv-name", text: baseName(path), title: path }), info, h("span", { class: "lx-grow" }), dl(""));
+    const none = (why) => {
+      bar.hidden = true;
+      body.replaceChildren(h("div", { class: "lx-pv-none" }, ic(fileIcon(path), 34), h("div", { class: "lx-pv-name", text: baseName(path) }), h("div", { class: "lx-pv-info", text: `${why} · ${fmtSize(d.size || 0)}` }), dl(" primary")));
+    };
+    this.preview.replaceChildren(bar, body);
+    if (d.kind === "image") {
+      const img = h("img", { src, alt: baseName(path), title: "Click for full size", onclick: () => { const full = body.classList.toggle("full"); img.title = full ? "Click to fit" : "Click for full size"; } });
+      img.onload = () => { if (img.naturalWidth) info.textContent = `${img.naturalWidth} × ${img.naturalHeight} · ${fmtSize(d.size || 0)}`; };
+      img.onerror = () => none("This picture can't be shown");
+      body.append(img);
+    } else if (d.kind === "pdf") this.previewPdf(src, body, info, d, none);
+    else none(/\.eps$/i.test(path) ? "EPS pictures can't be shown here" : (d.size || 0) > 4 * 1024 ** 2 ? "Too big to open in the editor" : "This file can't be opened in the editor");
+  }
+  // The first pages of a PDF in the project (usually a figure).
+  async previewPdf(src, body, info, d, none) {
+    const MAX = 20;
+    let task;
+    try {
+      const res = await fetch(src);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      task = pdfjs.getDocument({ data: new Uint8Array(await res.arrayBuffer()), isEvalSupported: false });
+      const doc = await task.promise;
+      info.textContent = `${doc.numPages} page${doc.numPages === 1 ? "" : "s"} · ${fmtSize(d.size || 0)}`;
+      body.classList.add("pages");
+      for (let i = 1; i <= Math.min(doc.numPages, MAX) && body.isConnected; i++) {
+        const page = await doc.getPage(i), one = page.getViewport({ scale: 1 }), box = this.preview.getBoundingClientRect();
+        const w = Math.max(160, (box.width || 600) - 60), hh = Math.max(160, (box.height || 600) - 90);
+        const scale = Math.min(w / one.width, doc.numPages === 1 ? hh / one.height : Infinity, 4), vp = page.getViewport({ scale: scale * Math.min(devicePixelRatio || 1, 2) });
+        const canvas = h("canvas", { width: Math.ceil(vp.width), height: Math.ceil(vp.height), style: `width:${Math.floor(one.width * scale)}px` });
+        await page.render({ canvasContext: canvas.getContext("2d"), viewport: vp }).promise;
+        body.append(canvas);
+      }
+      if (doc.numPages > MAX) body.append(h("div", { class: "lx-pv-info", text: `Showing the first ${MAX} pages. Download the file for the rest.` }));
+    } catch (e) { console.warn("PDF preview:", e); if (body.isConnected) none("This PDF can't be shown"); }
+    finally { task?.destroy(); }
   }
   drawCrumb() {
     const parts = (this.current || "").split("/");
@@ -961,6 +1010,7 @@ class Workspace {
       for (const p of foreign) {
         const d = this.docs.get(p);
         if (d?.kind === "text") this.syncFromDisk(p, d, this.chatRunning).catch(() => {});
+        else if (d && p === this.current) { clearTimeout(this.previewTimer); this.previewTimer = setTimeout(() => { if (!this.disposed && this.current === p) this.openFile(p, { silent: true }).catch(() => {}); }, 500); }
       }
       if (foreign.some((p) => /\.(tex|bib|sty|cls|bst|png|jpe?g|pdf|eps|svg)$/i.test(p))) {
         if (this.chatRunning) this.compileAfterTurn = true; // Claude saved: compile once its turn is done

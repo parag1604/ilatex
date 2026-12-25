@@ -121,6 +121,18 @@ function send(res, status, body, headers = {}) {
   res.writeHead(status, { ...SEC_HEADERS, ...(isObj ? { "Content-Type": "application/json" } : {}), ...headers });
   res.end(isObj ? JSON.stringify(body) : body);
 }
+// Sent as it is read, so a large file is never held in memory.
+async function sendFile(res, file, headers) {
+  const fh = await fs.promises.open(file);
+  let size;
+  try { ({ size } = await fh.stat()); } catch (e) { await fh.close(); throw e; }
+  res.writeHead(200, { ...SEC_HEADERS, ...headers, "Content-Length": size });
+  if (!size) { await fh.close(); return res.end(); }
+  const src = fh.createReadStream({ end: size - 1 }); // closes the file when done
+  src.on("error", () => res.destroy());
+  res.on("close", () => src.destroy());
+  src.pipe(res);
+}
 async function readJson(req, limit = 256 * 1024) {
   let size = 0; const chunks = [];
   for await (const c of req) { size += c.length; if (size > limit) throw Object.assign(new Error("Body too large"), { status: 413 }); chunks.push(c); }
@@ -213,7 +225,14 @@ async function handle(req, res) {
     if (act === "symbols") return send(res, 200, latex.symbols(lid, q("file")));
     if (act === "tree") return send(res, 200, latex.tree(lid));
     if (act === "file") return send(res, 200, latex.read(lid, q("path")));
-    if (act === "raw") { const f = latex.raw(lid, q("path")); return send(res, 200, fs.readFileSync(f.file), { "Content-Type": f.type, "Content-Security-Policy": "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; sandbox" }); }
+    if (act === "raw") { // to show in the editor, or (download=1) to save
+      const f = latex.raw(lid, q("path")), head = { "Content-Type": f.type, "Content-Security-Policy": "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; sandbox" };
+      if (q("download") === "1") {
+        const enc = encodeURIComponent(f.name).replace(/['()*]/g, (c) => "%" + c.charCodeAt(0).toString(16).toUpperCase());
+        head["Content-Disposition"] = `attachment; filename="${f.name.replace(/[^\x20-\x7e]|["\\%]/g, "_")}"; filename*=UTF-8''${enc}`;
+      }
+      return sendFile(res, f.file, head);
+    }
     if (act === "pdf" && url.searchParams.has("from")) {
       const name = (q("name") || "document").replace(/[^\w.+-]+/g, "_").slice(0, 120) || "document";
       return send(res, 200, await latex.pdfRange(lid, q("from"), q("to") || q("from")), { "Content-Type": "application/pdf", "Content-Disposition": `attachment; filename="${name}.pdf"` });
